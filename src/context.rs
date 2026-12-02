@@ -153,6 +153,27 @@ impl UserContext {
                         frequent_contacts only if clearly the same person, otherwise ask the user."})
     }
 
+    /// Names and terms that voice input should spell as the mailbox does: the department name and
+    /// keywords, and the names (never addresses) of the `contacts` most frequent correspondents.
+    pub fn voice_hints(&self, contacts: usize) -> Vec<String> {
+        let p = self.profile();
+        let mut out: Vec<String> = Vec::new();
+        let mut push = |s: &str| {
+            let s = s.trim();
+            if !s.is_empty() && !s.contains('@') && s.chars().count() <= 60 && !out.iter().any(|o| o.eq_ignore_ascii_case(s)) {
+                out.push(s.to_string());
+            }
+        };
+        push(&p.dept_name);
+        p.dept_keywords.iter().take(40).for_each(|k| push(k));
+        let me = self.me();
+        self.store.contacts(contacts + 10).unwrap_or_default().iter()
+            .filter(|c| !me.iter().any(|m| m.eq_ignore_ascii_case(&c.email) || name_matches(&c.name, m)))
+            .take(contacts)
+            .for_each(|c| push(&c.name));
+        out
+    }
+
     pub fn example_count(&self) -> i64 {
         self.store.example_count().unwrap_or(0)
     }
@@ -217,5 +238,30 @@ impl UserContext {
             "detected_email": detected.as_ref().map(|d| d.1.clone()),
             "examples": self.example_count(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake_mail::{sample_profile, FakeMail};
+
+    #[test]
+    fn voice_hints_spell_names_as_the_mailbox_does() {
+        let ctx = UserContext::load(Arc::new(Store::in_memory()), Arc::new(FakeMail::seeded()));
+        assert!(ctx.voice_hints(50).is_empty(), "nothing known yet");
+        ctx.save(sample_profile()).unwrap();
+        let s = &ctx.store;
+        for (i, (name, email)) in [("Rania Saeed", "rania.saeed@example.com"), ("منى الخطيب", "mona.k@example.com"),
+                                    ("Adel Ahmed", "adel@example.com"), ("", "noname@example.com"),
+                                    ("rania saeed", "rania.h2@example.com")].iter().enumerate() {
+            for n in 0..(5 - i) {
+                s.add_contact(&format!("item{n}"), name, email, Some("2026-11-01")).unwrap();
+            }
+        }
+        let hints = ctx.voice_hints(50);
+        assert_eq!(hints, ["Customer Experience", "الخدمات المتميزة", "تجربة العملاء", "Rania Saeed", "منى الخطيب"],
+                   "department name and keywords, then correspondents by frequency; not the user, no addresses, no duplicates");
+        assert_eq!(ctx.voice_hints(1).last().map(String::as_str), Some("Rania Saeed"), "capped");
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "inbox-chat"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Outlook-style desktop client with an LLM assistant. Reads classic Outlook; saves drafts, never sends."
 license = "MIT"

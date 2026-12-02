@@ -4,7 +4,7 @@
 
 use crate::context::UserContext;
 use crate::profile::Profile;
-use crate::settings::{provider_info, Settings};
+use crate::settings::{provider_info, Settings, VOICE_ENGINES};
 use serde_json::{json, Value};
 
 pub const FORMAT: &str = "inbox-chat-settings";
@@ -63,6 +63,13 @@ pub fn import(settings: &Settings, ctx: &UserContext, data: &Value) -> Result<Va
                 o.remove("provider");
                 notes.push("The file's chosen provider is unknown here; the current one was kept.".into());
             }
+            // Same for a voice engine from a newer version.
+            if let Some(v) = o.get_mut("voice").and_then(Value::as_object_mut) {
+                if v.get("engine").and_then(Value::as_str).is_some_and(|e| !VOICE_ENGINES.contains(&e)) {
+                    v.remove("engine");
+                    notes.push("The file's voice-input engine is unknown here; the current one was kept.".into());
+                }
+            }
             o.remove("config_file");
             settings.preview(&v).map_err(|e| format!("LLM settings: {e}"))?;
             Some(v)
@@ -105,7 +112,7 @@ mod tests {
     #[test]
     fn round_trip_to_a_new_installation() {
         let (settings, ctx) = install();
-        settings.update(&json!({"provider": "anthropic", "temperature": 0.4,
+        settings.update(&json!({"provider": "anthropic", "temperature": 0.4, "voice": {"auto_send": true, "language": "ar"},
             "providers": {"anthropic": {"api_key": "sk-ant-secret-1"}, "ollama": {"url": "http://gpu-box:11434", "model": "qwen3:14b"}}})).unwrap();
         ctx.save(sample_profile()).unwrap();
 
@@ -122,6 +129,7 @@ mod tests {
         assert_eq!(s2.get().provider, "anthropic");
         assert_eq!(s2.get().providers["ollama"].url, "http://gpu-box:11434");
         assert_eq!(s2.get().providers["anthropic"].api_key, "", "the key has to be entered again");
+        assert_eq!(s2.get().voice, settings.get().voice, "voice input settings travel with the file");
         assert_eq!(c2.profile(), ctx.profile());
         assert!(!s2.never_saved() && !c2.never_saved());
 
@@ -146,6 +154,10 @@ mod tests {
         assert_eq!(r["notes"].as_array().unwrap().len(), 2, "{r}");
         assert_eq!(settings.get().providers["gemini"].model, "gemini-x");
         assert_eq!(settings.get().provider, "ollama");
+        // An unknown voice engine is skipped the same way; the other voice settings apply.
+        let r = import(&settings, &ctx, &json!({"format": FORMAT, "llm": {"voice": {"engine": "whisper", "language": "en"}}})).unwrap();
+        assert!(r["notes"][0].as_str().unwrap().contains("voice-input engine"), "{r}");
+        assert_eq!((settings.get().voice.engine.as_str(), settings.get().voice.language.as_str()), ("gemini", "en"));
 
         let before = (settings.get(), ctx.profile());
         let bad = [

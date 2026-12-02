@@ -63,9 +63,14 @@
     </main>
     <form class="composer" id="form">
       <textarea id="input" rows="1" dir="auto" placeholder="Ask, or say what to draft…"></textarea>
+      <button class="mic" id="mic" type="button" aria-pressed="false" aria-label="Speak instead of typing"
+              title="Speak instead of typing (Ctrl+Space): Arabic, English or both">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+      </button>
       <button class="send" id="send" type="submit">Send</button>
     </form>
-    <div class="hint">Enter to send · Shift+Enter new line · click <span class="ref">m3</span> to open that email</div>
+    <div class="hint" id="hint">Enter to send · Shift+Enter new line · <span id="hint-mic">Ctrl+Space to speak · </span>click <span class="ref">m3</span> to open that email</div>
+    <div class="hint voice-status" id="voice-status" role="status" hidden></div>
   </section>
 </div>
 
@@ -228,6 +233,32 @@
           <div class="ctl"><input type="text" id="f-user" dir="auto"></div>
           <div class="help">Used so drafts are written from your point of view.</div>
         </div>
+      </fieldset>
+
+      <fieldset id="voice-set">
+        <legend>Voice input · <span dir="rtl">الإدخال الصوتي</span></legend>
+        <div class="row">
+          <label for="v-engine">Speech to text</label>
+          <div class="ctl"><select id="v-engine">
+            <option value="gemini">Google Gemini</option><option value="off">Off (hide the microphone button)</option>
+          </select></div>
+          <div class="help" id="v-key-note"></div>
+        </div>
+        <div class="row">
+          <label for="v-model">Model</label>
+          <div class="ctl"><input type="text" id="v-model" dir="ltr" spellcheck="false"></div>
+          <div class="help">Leave empty to use the model chosen for Google Gemini. A Flash model is quick enough.</div>
+        </div>
+        <div class="row">
+          <label for="v-lang">I speak</label>
+          <div class="ctl"><select id="v-lang">
+            <option value="auto">Arabic, English or both mixed</option><option value="ar">Mostly Arabic</option><option value="en">Mostly English</option>
+          </select></div>
+        </div>
+        <label class="check"><input type="checkbox" id="v-auto"> Send the message as soon as I stop speaking (otherwise it waits in the box for me to check and press Enter)</label>
+        <label class="check"><input type="checkbox" id="v-hints"> Spell names right: send my frequent correspondents' names and my department keywords with each recording</label>
+        <p class="help block">Each recording goes to Google Gemini to be turned into text, with the Gemini API key, whichever
+          provider answers the chat. The recording is not saved; the text becomes your chat message.</p>
       </fieldset>
 
       <fieldset>

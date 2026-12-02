@@ -55,7 +55,8 @@
 <h2 id="inside">2. What the data file holds</h2>
 <table>
   <tr><th>Contents</th><th>Details</th></tr>
-  <tr><td><b>Settings</b></td><td class="wrap">Provider, server addresses, models, proxy and options.</td></tr>
+  <tr><td><b>Settings</b></td><td class="wrap">Provider, server addresses, models, proxy, voice input and other options.
+    Voice recordings themselves are never saved.</td></tr>
   <tr><td><b>API keys</b></td><td class="wrap">Encrypted with Windows (DPAPI) for your Windows account: they cannot be read by other users or on another PC.</td></tr>
   <tr><td><b>Profile</b></td><td class="wrap">Your names, department, keywords, background, language and writing style.</td></tr>
   <tr><td><b>Conversations</b></td><td class="wrap">Your chats with the assistant, including the parts of emails it read to answer.</td></tr>
@@ -92,15 +93,19 @@
   <code>%TEMP%\InboxChat\inline</code>. These are copies; you can delete them whenever the app is closed.</p>
 
 <h2 id="leaves">6. What leaves your PC</h2>
-<p>Inbox Chat talks to one outside party only: <b>the AI provider you chose in Settings</b>. It sends:</p>
+<p>Inbox Chat talks to outside parties only for its AI: <b>the AI provider you chose in Settings</b> and, when you speak to it,
+  <b>Google Gemini</b>. The AI provider receives:</p>
 <ul>
   <li>your question and the emails the assistant reads to answer it (senders, recipients, subjects, text);</li>
   <li>each email you open, when automatic ✨ suggestions are on;</li>
   <li>your profile's department, keywords and background, and a few of your past replies as style examples.</li>
 </ul>
+<p>When you click <span class="ui">🎤</span>, Google Gemini receives the recording and, unless you untick
+  <span class="ui">Spell names right</span>, the names of the 50 people you write to most and your department name and keywords. The recording
+  is not kept on this PC; only the text is, as your chat message. See <a href="config.html#voice">Voice input</a>.</p>
 <p>Nothing else is sent anywhere: no usage data, no tracking, no update checks.</p>
 <div class="callout ok"><span class="t">Keep everything in-house.</span> With Ollama on this PC or on your own network, your mail never
-  leaves your organisation.</div>
+  leaves your organisation. If your voice must stay in-house too, set <span class="ui">Speech to text</span> to <i>Off</i>.</div>
 <div class="callout warn"><span class="t">With a cloud provider</span>, mail content is processed by that company under its terms. Check
   your organisation's data policy first; the top bar shows a <b>cloud</b> badge whenever a cloud provider is selected.</div>
 

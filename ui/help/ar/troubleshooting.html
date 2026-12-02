@@ -70,6 +70,27 @@
 <p>تحقق من <span class="ui">Apply my style</span> في الملف الشخصي. عند تفعيله يحذف التطبيق التحيات التي كتبها النموذج ويضيف تحيتك، وعند
   إيقافه تبقى المسودة نص النموذج كما كتبه.</p>
 
+<h2>الإدخال الصوتي</h2>
+<h3>رسالة «<span class="en">The microphone is blocked</span>»</h3>
+<p>لا يسمح Windows لتطبيقات سطح المكتب باستخدام الميكروفون. افتح <b>الإعدادات ← الخصوصية والأمان ← الميكروفون</b> وفعّل
+  <b>الوصول إلى الميكروفون</b> و<b>السماح لتطبيقات سطح المكتب بالوصول إلى الميكروفون</b>. وقد تقفل سياسة جهتك هذا الخيار في أجهزة العمل،
+  فاطلب المساعدة من فريق تقنية المعلومات.</p>
+<h3>رسالة «<span class="en">No sound reached the microphone</span>» أو «<span class="en">No microphone found</span>»</h3>
+<p>تأكد أن الميكروفون أو سماعة الرأس متصلة وغير مكتومة، وأن Windows يستخدمها: <b>الإعدادات ← النظام ← الصوت ← الإدخال</b>. وأثناء حديثك
+  يجب أن تتحرك الحلقة حول زر <span class="ui">🎤</span> الأحمر مع صوتك.</p>
+<h3>رسالة «<span class="en">Voice input uses Google Gemini … Add a Gemini API key</span>»</h3>
+<p>يحتاج الإدخال الصوتي إلى مفتاح API لـ <span class="en">Google Gemini</span> حتى لو كان مزوّد آخر يجيب في المحادثة: راجع
+  <a href="config.html#voice">الإدخال الصوتي</a>. ولرسائل مثل <span class="en">API key rejected</span> أو <span class="en">Cannot reach Google
+  Gemini</span> أسباب ضوء LLM الأحمر نفسها (المفتاح، والرصيد، والوسيط).</p>
+<h3>تظهر بعض الكلمات بشكل خاطئ</h3>
+<ul>
+  <li>تحدّث قريباً من الميكروفون وفي مكان هادئ. ينتظر النص في المربع، فيمكنك تصحيحه قبل إرساله.</li>
+  <li>إذا كنت نادراً ما تمزج بين اللغتين فاختر <span class="en">Mostly Arabic</span> أو <span class="en">Mostly English</span> في
+    <span class="ui">I speak</span> بالإعدادات.</li>
+  <li>يأخذ التطبيق إملاء الأسماء من بريدك: أبقِ <span class="ui">Spell names right</span> مفعّلاً، واستخدم <span class="ui">Learn now</span> في
+    الملف الشخصي لإضافة من راسلتهم مؤخراً.</li>
+</ul>
+
 <h2>التطبيق</h2>
 <h3>يظهر شريط أصفر نصه «<span class="en">Could not open … Nothing will be saved</span>»</h3>
 <p>ملف البيانات قيد الاستخدام، أو تتعذر الكتابة في مجلده. أغلق النسخ الأخرى من <span class="en">Inbox Chat</span> وشغّله من جديد. راجع

@@ -27,6 +27,7 @@
     <li><a href="#ollama">إعداد Ollama</a></li>
     <li><a href="#cloud">استخدام مزوّد سحابي</a></li>
     <li><a href="#connection">قائمة النماذج والوسيط والخيارات</a></li>
+    <li><a href="#voice">الإدخال الصوتي</a></li>
     <li><a href="#profile">الملف الشخصي: معلومات عنك</a></li>
     <li><a href="#style">الملف الشخصي: أسلوب الكتابة</a></li>
     <li><a href="#behaviour">الملف الشخصي: التعلّم والسلوك</a></li>
@@ -88,7 +89,29 @@
   <tr><td><span class="ui">Your name</span><br>اسمك</td><td>ليكتب المساعد من منظورك.</td></tr>
 </table>
 
-<h2 id="profile">5. الملف الشخصي: معلومات عنك</h2>
+<h2 id="voice">5. الإدخال الصوتي</h2>
+<p>يحوّل زر <span class="ui">🎤</span> في المحادثة ما تقوله إلى نص (راجع <a href="guide.html#voice">التحدث بدلاً من الكتابة</a>). ويتولى
+  <span class="en">Google Gemini</span> هذا التحويل، لذا يحتاج إلى <b>مفتاح API لـ Gemini</b> حتى لو كان مزوّد آخر يجيب في المحادثة. ولإضافة
+  المفتاح وأنت تستخدم مزوّداً آخر: اختر <span class="ui">Google Gemini</span> في الإعدادات، والصق المفتاح، ثم اختر مزوّد المحادثة مجدداً واحفظ.</p>
+<table>
+  <tr><th>الخيار</th><th>الافتراضي</th><th>وظيفته</th></tr>
+  <tr><td><span class="ui">Speech to text</span><br>تحويل الكلام إلى نص</td><td><span class="en">Google Gemini</span></td><td>يخفي الخيار
+    <span class="en">Off</span> زر الميكروفون.</td></tr>
+  <tr><td><span class="ui">Model</span><br>النموذج</td><td>فارغ</td><td>نموذج Gemini الذي يحوّل الكلام إلى نص. إذا تركته فارغاً يستخدم التطبيق
+    النموذج المختار لـ <span class="en">Google Gemini</span>، ونموذج Flash سريع بما يكفي (بضع ثوانٍ).</td></tr>
+  <tr><td><span class="ui">I speak</span><br>لغة حديثك</td><td>العربية أو الإنجليزية أو كلتاهما</td><td>اختر <span class="en">Mostly Arabic</span>
+    أو <span class="en">Mostly English</span> إذا كنت نادراً ما تمزج بين اللغتين.</td></tr>
+  <tr><td><span class="ui">Send the message as soon as I stop speaking</span></td><td>غير مفعّل</td><td>عند إيقافه ينتظر النص في المربع حتى
+    تراجعه وتضغط <kbd>Enter</kbd>.</td></tr>
+  <tr><td><span class="ui">Spell names right…</span></td><td>مفعّل</td><td>يرسل مع كل تسجيل أسماء الأشخاص الخمسين الذين تراسلهم أكثر من غيرهم،
+    واسم إدارتك وكلماتها المفتاحية، لتظهر الأسماء بالإملاء الموجود في بريدك.</td></tr>
+</table>
+<div class="callout warn"><span class="t">التسجيلات تذهب إلى Google.</span> يرسل التطبيق كل تسجيل إلى <span class="en">Google Gemini</span> لتحويله
+  إلى نص، وتعالجه Google وفق شروطها. وفي <b>الفئة المجانية</b> تسمح هذه الشروط لـ Google باستخدام ما تُرسله لتحسين منتجاتها، وقد يطّلع عليه
+  مراجعون من البشر؛ ولا ينطبق ذلك على مفتاح من مشروع <span class="en">Google Cloud</span> مفعّل فيه الدفع (الفئة المدفوعة). ولا يحفظ التطبيق
+  التسجيل على هذا الجهاز ولا في المحادثة، بل يحفظ النص وحده بوصفه رسالتك.</div>
+
+<h2 id="profile">6. الملف الشخصي: معلومات عنك</h2>
 <p>من خلال <span class="ui">Profile → About me &amp; department</span> تعرّف التطبيق بنفسك، فيميّز ما يخصك ويفهم عملك.</p>
 <table>
   <tr><th>الحقل</th><th>الاستخدام</th></tr>
@@ -105,7 +128,7 @@
     احرص على خلوّها من البيانات الشخصية أو السرية.</td></tr>
 </table>
 
-<h2 id="style">6. الملف الشخصي: أسلوب الكتابة</h2>
+<h2 id="style">7. الملف الشخصي: أسلوب الكتابة</h2>
 <p>تتحكم <span class="ui">Profile → Writing style</span> في شكل المسودات. ويطبّق التطبيق الأسلوب بنفسه، فتأتي كل مسودة متسقة أياً كان ما
   يكتبه النموذج.</p>
 <table>
@@ -127,7 +150,7 @@
 <div class="callout tip"><span class="t">تكتب بالإنجليزية؟</span> استخدم مثلاً <code>Dear {name},</code> و<code>Dear all,</code>
   و<code>Best regards</code> مع خط مثل Calibri، دون تفعيل <span class="ui">Right-to-left</span>.</div>
 
-<h2 id="behaviour">7. الملف الشخصي: التعلّم والسلوك</h2>
+<h2 id="behaviour">8. الملف الشخصي: التعلّم والسلوك</h2>
 <table>
   <tr><th>الخيار</th><th>الافتراضي</th><th>وظيفته</th></tr>
   <tr><td><span class="ui">Mark emails as read…</span></td><td>مفعّل</td><td>يضع علامة «مقروءة» على الرسالة في Outlook عند فتحها، أو عندما يعالجها المساعد.</td></tr>
@@ -139,7 +162,7 @@
 <p>يبدأ <span class="ui">Learn now</span> جولة تعلّم فوراً، ويحذف <span class="ui">Forget learned replies</span> ما تعلّمه التطبيق ولوحات ✨
   المحفوظة، دون أي أثر على رسائلك.</p>
 
-<h2 id="files">8. ملفات الإعدادات (استيراد / تصدير)</h2>
+<h2 id="files">9. ملفات الإعدادات (استيراد / تصدير)</h2>
 <p>يحفظ قسم <span class="ui">Settings → Import / export</span> إعدادات الذكاء الاصطناعي وملفك الشخصي (الإدارة، والكلمات المفتاحية، واللغة،
   وأسلوب الكتابة، وخيارات التعلّم) في ملف واحد، ويحمّل مثل هذا الملف على جهاز آخر أو لشخص آخر. استخدمه في:</p>
 <ul>
@@ -161,7 +184,7 @@
 }</code></pre>
 <p class="muted">يمكن الاستغناء عن أي من الجزأين، وتبقى الحقول غير الموجودة في الملف على قيمها الحالية.</p>
 
-<h2 id="advanced">9. متقدم: خيارات التشغيل</h2>
+<h2 id="advanced">10. متقدم: خيارات التشغيل</h2>
 <p>للمسؤولين والمستخدمين المتقدمين. تحدد متغيرات البيئة القيم الابتدائية، وتتقدم عليها القيم المحفوظة في الإعدادات.</p>
 <table>
   <tr><th>الخيار</th><th>الأثر</th></tr>

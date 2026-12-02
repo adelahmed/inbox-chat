@@ -69,6 +69,24 @@
 <p>Check <span class="ui">Apply my style</span> in Profile. With it on, the app removes greetings the model wrote and adds yours; with it off,
   the draft is the model's text as written.</p>
 
+<h2>Voice input</h2>
+<h3>“The microphone is blocked”</h3>
+<p>Windows doesn't let desktop apps use the microphone. Open <b>Settings → Privacy &amp; security → Microphone</b> and turn on
+  <b>Microphone access</b> and <b>Let desktop apps access your microphone</b>. On a company PC this can be locked by policy; ask your IT team.</p>
+<h3>“No sound reached the microphone” or “No microphone found”</h3>
+<p>Check that the microphone or headset is connected and not muted, and that Windows uses it: <b>Settings → System → Sound → Input</b>.
+  While you speak, the ring around the red <span class="ui">🎤</span> button should move with your voice.</p>
+<h3>“Voice input uses Google Gemini … Add a Gemini API key”</h3>
+<p>Voice input needs a Google Gemini API key, even when another provider answers the chat: see <a href="config.html#voice">Voice input</a>.
+  Messages such as <i>API key rejected</i> or <i>Cannot reach Google Gemini</i> have the same causes as a red LLM light (key, credit, proxy).</p>
+<h3>Some words come out wrong</h3>
+<ul>
+  <li>Speak close to the microphone, somewhere quiet. The text waits in the box, so you can correct it before you send it.</li>
+  <li>If you rarely mix languages, choose <i>Mostly Arabic</i> or <i>Mostly English</i> under <span class="ui">I speak</span> in Settings.</li>
+  <li>Names are spelled from your mail: keep <span class="ui">Spell names right</span> on, and use <span class="ui">Learn now</span> in Profile to
+    add people you wrote to recently.</li>
+</ul>
+
 <h2>The app</h2>
 <h3>A yellow banner says “Could not open … Nothing will be saved”</h3>
 <p>The data file is in use or its folder can't be written. Close other copies of Inbox Chat and start it again. See

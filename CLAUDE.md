@@ -26,6 +26,12 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
 4. **Mail content goes only to the LLM provider chosen in Settings.** API keys stay in Rust:
    `Settings::public()` masks them; stored DPAPI-encrypted in SQLite. Settings files include keys only when
    the user ticks *Include API keys* (plain text; the UI warns).
+   - **Voice input** (`voice.rs`, approved by the maintainer 02-Dec-2026) is the one other destination: the
+     recording goes to **Google Gemini** (the Gemini provider's key/URL/proxy, whatever the chat provider),
+     with name hints (department name + keywords, ≤50 frequent correspondents' names, never addresses)
+     unless `voice.name_hints` is off. The recording is never stored (memory, one request); only the
+     transcript becomes the user's message. The page never calls Gemini itself: base64 WAV → `transcribe`
+     command (CSP stays IPC-only). `voice.engine = "off"` hides the 🎤 button.
 5. **Reading pane safety:** email HTML renders in `<iframe sandbox="allow-same-origin">` (never add
    `allow-scripts`) with an inner CSP `img-src data:` (no remote pictures). Attachments opened with
    ShellExecute get a Zone.Identifier (MOTW, ZoneId=3); `BLOCKED_EXT` (Outlook's Level-1 list) is never
@@ -90,7 +96,9 @@ src/context.rs          UserContext: profile store, whoami cache, draft(), tag()
 src/learn.rs            parse_sent() (reply ↔ quoted original), learn(), index_senders(), similar()
 src/followup.rs         Follow-up scan and list
 src/llm.rs, agent.rs    Backends (Ollama native, Anthropic Messages, OpenAI-compatible; JSON mode) + tool loop; insights()
-src/settings.rs         Provider list + defaults, validation, DPAPI, export; store.rs = SQLite schema
+src/settings.rs         Provider list + defaults, validation, DPAPI, export; `VoiceCfg`; store.rs = SQLite schema
+src/voice.rs            Voice input: WAV checks (length, silence), Gemini instruction, clean() (one line, «أم 3» → m3,
+                        no "[silence]"), transcribe() via Backend::complete_audio (OpenAI-compatible input_audio)
 src/transfer.rs         Settings files (export / validated import)
 src/bin/outlook-selftest.rs  read-only real-Outlook checks (--bodies, --followups, --related, --llm …)
 ui/                     index.html, app.css, app.js (vanilla; esc() everything; dir="auto")
@@ -140,6 +148,16 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
   truncated and older tool results shortened (`compact`); `<think>…</think>` is stripped.
 - Tool errors are returned as `{"error": ...}` JSON, never raised, so the model can recover. Keep the tool
   count small and descriptions short — local models degrade with many/verbose tools.
+- **Voice input (Gemini):** Gemini's OpenAI-compatible `/chat/completions` takes
+  `{"type": "input_audio", "input_audio": {"data": <base64>, "format": "wav"}}` (checked against the real API
+  02-Dec-2026; `gemini-2.5-flash`, ~1.7 s for 10 s of speech, mixed Arabic/English kept as spoken). The page
+  records with MediaRecorder (webm/opus) and converts to 16 kHz mono 16-bit WAV (decodeAudioData +
+  OfflineAudioContext): WAV is in every Gemini audio format list, webm is not in all of them. The model
+  writes «أم 3» for "m3" only some of the time, so `voice::clean` converts it; it also splits language
+  switches onto new lines, so the text is joined. Name hints fix misheard names (a name that lost a letter
+  came out right with the hint). The microphone is allowed for the app's own page (`tauri.localhost`) by
+  `on_permission_request` in `lib.rs`, so WebView2 shows no prompt; Windows' microphone privacy switch
+  still applies.
 
 ## Commands
 
@@ -147,13 +165,19 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
 cargo test --lib                         # all unit tests (no Outlook needed)
 cargo run -- --demo                      # sample mailbox
 cargo run --bin outlook-selftest [-- --bodies | --followups | --llm]   # read-only, counts only
+cargo run --bin outlook-selftest -- --voice clip.wav ["name; name"]  # transcribe a test WAV with the saved Gemini settings
 cargo build --release                    # release exe; CI builds and publishes it on a v* tag
 ```
 
 UI screenshots: launch with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and
-Playwright `connect_over_cdp`, always with `--demo`. Native file dialogs (import/export) can be driven with
+Playwright `connect_over_cdp`, always with `--demo`. Voice input in the UI: add
+`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<clip.wav>%noloop` (no fake-UI flag: the
+app's own permission handler must grant the microphone), point Gemini at a fake server with `save_settings`,
+and set `WEBVIEW2_USER_DATA_FOLDER` to a scratch folder when another copy of the app is running (WebView2
+refuses a second instance with different browser arguments on the same data folder). Native file dialogs (import/export) can be driven with
 window messages to the dialog (WM_SETTEXT on edit 1001/1148, WM_COMMAND IDOK) — never with global
 keystrokes or screen captures, which can reach other applications.
 
-**Releasing:** bump `version` in `Cargo.toml` and `tauri.conf.json`, then push tag `v<version>`;
+**Releasing:** bump `version` in `Cargo.toml` and `tauri.conf.json` (and the version and "what's new" line
+under **Download** in `README.md`; its link always serves the latest release), then push tag `v<version>`;
 `.github/workflows/release.yml` tests, builds and attaches `InboxChat.exe` (+ SHA-256) to the release.

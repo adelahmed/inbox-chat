@@ -1,11 +1,20 @@
 //! Read-only check of the real Outlook connection. Prints counts and yes/no answers only — never mail
 //! content — and never writes anything:
 //!     cargo run --bin outlook-selftest
+//! `--voice file.wav ["name; name"]` instead checks voice input: it transcribes that test recording with the voice and
+//! Gemini settings saved by the app, and prints the transcript (of the file, not of any mail).
 
 #[cfg(windows)]
 fn main() {
     use inbox_chat::mail::MailStore;
     use inbox_chat::outlook::OutlookMail;
+
+    let argv: Vec<String> = std::env::args().collect();
+    if let Some(pos) = argv.iter().position(|a| a == "--voice") {
+        let hints: Vec<String> = argv.get(pos + 2).map(|h| h.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
+            .unwrap_or_default();
+        std::process::exit(voice_check(argv.get(pos + 1).map(String::as_str).unwrap_or(""), &hints));
+    }
 
     let o = OutlookMail::start();
     let mut failures = 0;
@@ -277,6 +286,30 @@ fn main() {
 
     println!("\n{}", if failures == 0 { "All read-only checks passed." } else { "Some checks failed." });
     std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
+/// Transcribe a WAV file with the app's saved settings (Gemini key decrypted for the same Windows user).
+/// Name hints only as given (`--voice file.wav "name; name"`), never from the mailbox. Returns the exit code.
+#[cfg(windows)]
+fn voice_check(path: &str, hints: &[String]) -> i32 {
+    use inbox_chat::{settings::Settings, store::Store, voice};
+    use std::sync::Arc;
+    let wav = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => { eprintln!("Usage: outlook-selftest --voice file.wav ({path}: {e})"); return 2; }
+    };
+    let Ok(store) = Store::open(&Store::default_path()) else { eprintln!("Could not open the app's data file."); return 2 };
+    let cfg = Settings::load(Arc::new(store)).get();
+    match voice::parse_wav(&wav) {
+        Ok(w) => println!("recording: {:.1}s, {} Hz, {} channel(s), peak {:.2}", w.secs, w.rate, w.channels, w.peak),
+        Err(e) => { eprintln!("{e}"); return 1; }
+    }
+    println!("engine: {} · model {} · language {}", cfg.voice.engine, cfg.voice_model(), cfg.voice.language);
+    let t0 = std::time::Instant::now();
+    match voice::transcribe(&cfg, &wav, hints) {
+        Ok(t) => { println!("transcript ({:.1}s): {}", t0.elapsed().as_secs_f64(), t.text); 0 }
+        Err(e) => { eprintln!("FAILED after {:.1}s: {e}", t0.elapsed().as_secs_f64()); 1 }
+    }
 }
 
 #[cfg(not(windows))]

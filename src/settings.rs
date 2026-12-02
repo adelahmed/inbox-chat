@@ -50,6 +50,33 @@ pub struct ProviderCfg {
     pub api_key: String,
 }
 
+/// Voice input in the chat panel. Google Gemini turns the recording into text, with the Gemini provider's
+/// API key, URL and proxy, whichever provider answers the chat.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VoiceCfg {
+    /// "gemini", or "off" to hide the microphone button.
+    pub engine: String,
+    /// Gemini model for transcription; empty = the Gemini provider's model.
+    pub model: String,
+    /// What the user speaks: "auto" (Arabic, English or both mixed), "ar" or "en".
+    pub language: String,
+    /// Send the transcript at once instead of leaving it in the box to check first.
+    pub auto_send: bool,
+    /// Send frequent correspondents' names and the department keywords with each recording, so names come
+    /// out spelled as in the mailbox.
+    pub name_hints: bool,
+}
+
+pub const VOICE_ENGINES: [&str; 2] = ["gemini", "off"];
+pub const VOICE_LANGUAGES: [&str; 3] = ["auto", "ar", "en"];
+
+impl Default for VoiceCfg {
+    fn default() -> Self {
+        VoiceCfg { engine: "gemini".into(), model: String::new(), language: "auto".into(), auto_send: false, name_hints: true }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub provider: String,
@@ -60,11 +87,21 @@ pub struct Config {
     #[serde(default)]
     pub user_name: String,
     pub providers: BTreeMap<String, ProviderCfg>,
+    #[serde(default)]
+    pub voice: VoiceCfg,
 }
 
 impl Config {
     pub fn active(&self) -> &ProviderCfg {
         &self.providers[&self.provider]
+    }
+
+    /// The Gemini model that transcribes voice input.
+    pub fn voice_model(&self) -> String {
+        match self.voice.model.trim() {
+            "" => self.providers["gemini"].model.clone(),
+            m => m.to_string(),
+        }
     }
 }
 
@@ -100,7 +137,37 @@ fn defaults_from(env: impl Fn(&str) -> Option<String>) -> Config {
         think: env("OLLAMA_THINK").unwrap_or_default(),
         user_name: env("INBOX_CHAT_USER").unwrap_or_default(),
         providers,
+        voice: VoiceCfg::default(),
     }
+}
+
+fn apply_voice(v: &mut VoiceCfg, patch: &Value) -> Result<(), String> {
+    let Some(obj) = patch.as_object() else { return Err("voice must be a JSON object".into()) };
+    let flag = |name: &str| obj.get(name).map(|b| b.as_bool().ok_or(format!("voice.{name} must be true or false"))).transpose();
+    if let Some(e) = obj.get("engine") {
+        let e = e.as_str().unwrap_or_default();
+        if !VOICE_ENGINES.contains(&e) {
+            return Err(format!("Unknown voice engine '{e}'. Choose: {}", VOICE_ENGINES.join(", ")));
+        }
+        v.engine = e.into();
+    }
+    if let Some(m) = obj.get("model") {
+        v.model = m.as_str().unwrap_or_default().trim().chars().take(100).collect();
+    }
+    if let Some(l) = obj.get("language") {
+        let l = l.as_str().unwrap_or_default();
+        if !VOICE_LANGUAGES.contains(&l) {
+            return Err(format!("voice.language must be one of: {}", VOICE_LANGUAGES.join(", ")));
+        }
+        v.language = l.into();
+    }
+    if let Some(b) = flag("auto_send")? {
+        v.auto_send = b;
+    }
+    if let Some(b) = flag("name_hints")? {
+        v.name_hints = b;
+    }
+    Ok(())
 }
 
 /// Merge a (partial) JSON patch into `cfg`, validating every field.
@@ -131,6 +198,9 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
     }
     if let Some(u) = obj.get("user_name") {
         cfg.user_name = u.as_str().unwrap_or_default().trim().chars().take(100).collect();
+    }
+    if let Some(v) = obj.get("voice") {
+        apply_voice(&mut cfg.voice, v)?;
     }
     if let Some(provs) = obj.get("providers").and_then(Value::as_object) {
         for (name, p) in provs {
@@ -260,7 +330,7 @@ impl Settings {
             (info.name.to_string(), v)
         }).collect();
         json!({"provider": cfg.provider, "temperature": cfg.temperature, "num_ctx": cfg.num_ctx, "think": cfg.think,
-               "user_name": cfg.user_name, "providers": providers})
+               "user_name": cfg.user_name, "providers": providers, "voice": cfg.voice})
     }
     /// Settings safe to send to the web view: API keys replaced by a hint.
     pub fn public(&self) -> Value {
@@ -280,11 +350,15 @@ impl Settings {
                 "label": info.label, "local": info.local, "default_url": info.url, "default_model": info.model,
             }));
         }
+        let mut voice = json!(cfg.voice);
+        voice["effective_model"] = json!(cfg.voice_model());
+        voice["has_key"] = json!(!cfg.providers["gemini"].api_key.is_empty());
         let mut out = json!({
             "provider": cfg.provider, "temperature": cfg.temperature, "num_ctx": cfg.num_ctx,
             "think": cfg.think, "user_name": cfg.user_name, "providers": provs,
             "order": PROVIDERS.iter().map(|p| p.name).collect::<Vec<_>>(),
             "config_file": self.store.path.display().to_string(),
+            "voice": voice,
         });
         if let Some(e) = &self.load_error {
             out["load_error"] = json!(e);
@@ -408,6 +482,40 @@ mod tests {
         other.update(&s.export(true)).unwrap();
         assert_eq!(other.get(), s.get());
     }
+    #[test]
+    fn voice_settings() {
+        let (store, s) = fresh();
+        let cfg = s.get();
+        assert_eq!(cfg.voice, VoiceCfg::default());
+        assert_eq!((cfg.voice.engine.as_str(), cfg.voice.language.as_str()), ("gemini", "auto"));
+        assert!(!cfg.voice.auto_send && cfg.voice.name_hints, "check before sending; names help by default");
+        assert_eq!(cfg.voice_model(), "gemini-2.5-flash", "empty model = the Gemini provider's model");
+        let public = s.public();
+        assert_eq!((public["voice"]["has_key"].as_bool(), public["voice"]["effective_model"].as_str()), (Some(false), Some("gemini-2.5-flash")));
+
+        for bad in [json!({"voice": {"engine": "whisper"}}), json!({"voice": {"language": "fr"}}),
+                    json!({"voice": {"auto_send": "yes"}}), json!({"voice": []})] {
+            assert!(s.update(&bad).is_err(), "{bad}");
+        }
+        assert_eq!(s.get().voice, VoiceCfg::default(), "rejected patches change nothing");
+
+        let public = s.update(&json!({"voice": {"model": " gemini-x-lite ", "language": "ar", "auto_send": true},
+                                      "providers": {"gemini": {"api_key": "AIza-test-key"}}})).unwrap();
+        assert_eq!(public["voice"]["effective_model"], "gemini-x-lite");
+        assert_eq!(public["voice"]["has_key"], true);
+        assert!(!public.to_string().contains("AIza-test-key"));
+        assert_eq!(s.get().voice.engine, "gemini", "fields left out keep their value");
+        let reloaded = Settings::load_over(store, defaults_from(|_| None));
+        assert_eq!(reloaded.get().voice, s.get().voice, "saved");
+        assert_eq!(s.export(false)["voice"]["language"], "ar", "in settings files");
+        s.update(&json!({"voice": {"engine": "off", "model": ""}})).unwrap();
+        assert_eq!((s.get().voice.engine.as_str(), s.get().voice_model().as_str()), ("off", "gemini-2.5-flash"));
+        // Settings saved by a version without voice input load with the defaults.
+        let old: Config = serde_json::from_value(json!({"provider": "ollama", "temperature": 0.2, "num_ctx": 4096,
+                                                         "providers": {}})).unwrap();
+        assert_eq!(old.voice, VoiceCfg::default());
+    }
+
     #[test]
     fn preview_does_not_save() {
         let (_, s) = fresh();

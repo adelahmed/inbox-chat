@@ -12,13 +12,16 @@ LLM: OpenAI ChatGPT, Anthropic Claude, Google Gemini or Moonshot Kimi.
 
 ## Download
 
-**[⬇ InboxChat.exe — latest release](../../releases/latest/download/InboxChat.exe)** ·
-[all releases](../../releases)
+**[⬇ InboxChat.exe — version 0.3.0](../../releases/latest/download/InboxChat.exe)** ·
+[what's new](../../releases/tag/v0.3.0) · [all releases](../../releases)
+
+New in 0.3.0: **[voice input](#voice-input)** — speak to the assistant in Arabic, English or both.
 
 - Windows 10 or 11 with the WebView2 runtime (built into Windows 11 and current Windows 10).
 - **Classic** Outlook (the desktop app). The *new* Outlook can't be automated, so it isn't supported.
 - No installer and no admin rights: the `.exe` runs as is. It isn't code-signed, so Windows SmartScreen
   may warn the first time: *More info → Run anyway*.
+- For voice input (optional): a microphone and a Google Gemini API key — see [Voice input](#voice-input).
 
 Try it without touching your mailbox: `InboxChat.exe --demo` opens a sample mailbox and saves nothing.
 
@@ -56,6 +59,10 @@ browser.
 - **Learning.** The app reads Sent Items in the background and keeps, on this PC only, your past replies
   (as examples of tone and length) and who you write to (so "Sara" or «سارة» resolves to the right
   address; when several people match, it asks instead of guessing).
+- **Voice input.** Click 🎤 (or press Ctrl+Space) and speak Arabic, English or both in one sentence;
+  Google Gemini turns it into text in the chat box, without translating, with "m twelve" written `m12`
+  and correspondents' names spelled as in your mailbox. Check it and press Enter, or have it sent at once.
+  Needs a Gemini API key: see [Voice input](#voice-input).
 - **Follow-ups.** Requests you sent in the last 10 days that nobody on the To line has answered yet.
 - **Safe reading pane.** Email HTML is sandboxed (scripts never run), external pictures aren't
   downloaded, links ask before opening, risky attachment types are refused, and opened attachments are
@@ -79,11 +86,49 @@ your Windows account and never shown to the window.
 > suggestions are on, each email you open — are sent to that provider. Settings shows a warning and the
 > header a **cloud** badge. Check your organisation's data policy before using a cloud provider with
 > work mail; use Ollama to keep mail on your network.
+>
+> **Voice input** sends your recordings to Google whichever provider answers the chat: see
+> [Voice input](#voice-input).
+
+## Voice input
+
+Click **🎤** next to Send (or press <kbd>Ctrl</kbd>+<kbd>Space</kbd>), speak, then click it again (or press
+<kbd>Ctrl</kbd>+<kbd>Space</kbd>) to finish; <kbd>Esc</kbd> cancels. A few seconds later the text is in the
+chat box: check it and press <kbd>Enter</kbd>. A recording can last up to 3 minutes.
+
+- Speak Arabic, English or both in one sentence: each word is written in the language you said it in,
+  and nothing is translated.
+- Say email ids as you see them — "m twelve", «إم ١٢» — and they are written `m12`.
+- The names of the people you write to most come out spelled as in your mailbox.
+
+**Requirements**
+
+| | |
+| --- | --- |
+| **A Google Gemini API key** | Google Gemini does the transcription, so voice input needs a Gemini key **even if another provider answers the chat**. Create one in [Google AI Studio](https://aistudio.google.com/app/apikey). To add it while you chat with another provider: **Settings** → provider *Google Gemini* → paste the key → select your chat provider again → **Save** (or set `GEMINI_API_KEY`). |
+| **A microphone** | Built-in, headset or USB. Windows must let desktop apps use it: *Settings → Privacy & security → Microphone* → *Microphone access* and *Let desktop apps access your microphone* (IT policy may lock this on company PCs). Inbox Chat itself shows no permission prompt: it allows the microphone for its own window only. |
+| **Access to Google** | The PC must reach `generativelanguage.googleapis.com`. On a corporate network, tick *Use proxy* for Google Gemini in Settings. |
+
+**Settings → Voice input**
+
+| Option | Default | |
+| --- | --- | --- |
+| Speech to text | Google Gemini | *Off* hides the microphone button. |
+| Model | empty | The Gemini model that transcribes; empty uses the model chosen for Google Gemini. A Flash model takes a few seconds. |
+| I speak | Arabic, English or both | *Mostly Arabic* or *Mostly English* if you rarely mix them. |
+| Send the message as soon as I stop speaking | off | Off: the text waits in the box until you press <kbd>Enter</kbd>. |
+| Spell names right | on | Sends the names (never the addresses) of your 50 most frequent correspondents, and your department name and keywords, with each recording. |
+
+> **Privacy.** Each recording goes to Google to be turned into text, under Google's
+> [Gemini API terms](https://ai.google.dev/gemini-api/terms). On Google's **free tier** those terms let Google
+> use what you send to improve its products, and people may review it; this doesn't apply to a key from a
+> Google Cloud project with billing turned on (paid tier). Recordings are never saved: only the text is kept,
+> as your message. If your mail must stay on your network, set *Speech to text* to *Off*.
 
 ## Settings files
 
-**Settings → Import / export** saves the LLM settings and your Profile (department, keywords, language,
-writing style, learning options) as one JSON file, and loads such a file on another PC or for another
+**Settings → Import / export** saves the LLM settings (voice input included) and your Profile (department,
+keywords, language, writing style, learning options) as one JSON file, and loads such a file on another PC or for another
 user. API keys are left out unless you tick *Include API keys* (they are then in plain text — keep that
 file private). Learned replies, conversations and caches are never exported.
 
@@ -130,9 +175,10 @@ cargo run -- --demo                       # the app on the sample mailbox
 cargo build --release                     # target\release\inbox-chat.exe
 cargo run --bin outlook-selftest          # read-only checks against your real Outlook (prints counts only)
 cargo run --bin outlook-selftest -- --bodies   # what the reading pane gets for recent Inbox items (counts only)
+cargo run --bin outlook-selftest -- --voice clip.wav   # transcribe a 16-bit PCM WAV with your saved voice settings
 ```
 
-**Releases.** Pushing a tag that matches the version in `Cargo.toml` (e.g. `v0.2.0`) runs
+**Releases.** Pushing a tag that matches the version in `Cargo.toml` (e.g. `v0.3.0`) runs
 [`.github/workflows/release.yml`](.github/workflows/release.yml): tests, a release build, and a GitHub
 Release with `InboxChat.exe` and its SHA-256 checksum attached. The download link above always points
 to the newest one.
@@ -158,6 +204,12 @@ to the newest one.
 - **LLM status is red:** start Ollama or fix its URL; for cloud providers check the key and, on a
   corporate network, tick *Use proxy* (a PAC-only proxy needs its address typed in). For TLS errors
   behind an inspecting proxy, set `INBOX_CHAT_CA_BUNDLE`.
+- **Microphone blocked:** Windows Settings → Privacy & security → Microphone: turn on *Microphone
+  access* and *Let desktop apps access your microphone* (IT policy may lock this on company PCs).
+- **"No sound reached the microphone":** Windows is recording from another input (or a muted one):
+  Windows Settings → System → Sound → Input.
+- **"Voice input uses Google Gemini … Add a Gemini API key":** see the [requirements](#voice-input);
+  *API key rejected* or *Cannot reach Google Gemini* have the same causes as a red LLM light.
 
 ## Author
 

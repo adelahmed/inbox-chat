@@ -525,6 +525,32 @@ impl Backend {
         })
     }
 
+    /// One request carrying a WAV recording as an OpenAI-style `input_audio` part, which Gemini's
+    /// OpenAI-compatible endpoint takes; returns the reply text ("" when the model says nothing). No
+    /// tools, no history, temperature 0.
+    pub fn complete_audio(&self, system: &str, prompt: &str, wav_base64: &str) -> Result<String, LlmError> {
+        if self.is_ollama() || self.is_anthropic() {
+            return Err(LlmError(format!("{} can't take a recording here.", self.label)));
+        }
+        let payload = json!({"model": self.model, "temperature": 0, "stream": false, "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": [
+                {"type": "text", "text": prompt},
+                {"type": "input_audio", "input_audio": {"data": wav_base64, "format": "wav"}},
+            ]},
+        ]});
+        let req = self.client.post(format!("{}/chat/completions", self.url))
+            .header("Authorization", self.auth()?).json(&payload);
+        let data = self.send(req, 120)?;
+        match data["choices"].get(0) {
+            Some(c) => Ok(c["message"]["content"].as_str().unwrap_or("").to_string()),
+            None => {
+                let s: String = data.to_string().chars().take(300).collect();
+                Err(LlmError(format!("{} returned no transcript: {s}", self.label)))
+            }
+        }
+    }
+
     pub fn list_models(&self) -> Result<Vec<String>, LlmError> {
         Ok(self.list_models_labelled()?.into_iter().map(|(name, _)| name).collect())
     }

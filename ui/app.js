@@ -714,6 +714,154 @@
     if (ref) openEmail(ref.dataset.ref);
   });
 
+  // ------------------------------------------------------------------ voice input
+  // 🎤 records the microphone; the page converts the recording to 16 kHz mono WAV and Rust has Google Gemini
+  // turn it into text, which goes into the box (or is sent at once, per Settings). Nothing is saved.
+  const mic = $("mic"), voiceStatus = $("voice-status");
+  const MAX_REC_SECS = 180;
+  let rec = null, transcribing = false;
+
+  function applyVoice(pub) {
+    const on = !(pub && pub.voice && pub.voice.engine === "off");
+    mic.hidden = !on; $("hint-mic").hidden = !on;
+    if (!on && rec) stopRecording(true);
+  }
+
+  /// state: "idle", "rec" (recording) or "busy" (transcribing).
+  function voiceUi(state, text) {
+    mic.classList.toggle("rec", state === "rec");
+    mic.classList.toggle("busy", state === "busy");
+    mic.setAttribute("aria-pressed", String(state === "rec"));
+    mic.disabled = state === "busy";
+    mic.title = state === "rec" ? "Stop and turn it into text (Ctrl+Space)" : "Speak instead of typing (Ctrl+Space): Arabic, English or both";
+    $("hint").hidden = state !== "idle";
+    voiceStatus.hidden = state === "idle";
+    voiceStatus.classList.toggle("busy", state === "busy");
+    if (text != null) voiceStatus.textContent = text;
+    if (state !== "rec") mic.style.removeProperty("--lvl");
+  }
+
+  function micError(e) {
+    const n = e && e.name;
+    if (n === "NotAllowedError" || n === "SecurityError")
+      return "The microphone is blocked. In Windows Settings → Privacy & security → Microphone, turn on Microphone access and “Let desktop apps access your microphone”.";
+    if (n === "NotFoundError" || n === "OverconstrainedError") return "No microphone found. Connect one (or a headset) and try again.";
+    if (n === "NotReadableError" || n === "AbortError") return "The microphone can't be used right now; another app may be using it.";
+    return "Could not start the microphone: " + errText(e);
+  }
+
+  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+  async function startRecording() {
+    if (rec || transcribing) return;
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast("Voice input isn't available in this window.", true); return; }
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) { toast(micError(e), true); return; }
+    if (rec) { stream.getTracks().forEach((t) => t.stop()); return; } // a second click while the microphone was starting
+    const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const r = rec = { stream, recorder, ctx, chunks: [], started: performance.now(), cancelled: false, timer: 0 };
+    recorder.ondataavailable = (e) => { if (e.data.size) r.chunks.push(e.data); };
+    recorder.onstop = () => finishRecording(r);
+    recorder.start();
+    const buf = new Float32Array(analyser.fftSize);
+    const tick = () => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (const v of buf) sum += v * v;
+      mic.style.setProperty("--lvl", Math.min(1, Math.sqrt(sum / buf.length) * 6).toFixed(2));
+      const secs = (performance.now() - r.started) / 1000;
+      voiceStatus.textContent = `● Listening ${clock(secs)} · 🎤 or Ctrl+Space to finish · Esc cancels`;
+      if (secs >= MAX_REC_SECS) stopRecording(false);
+    };
+    r.timer = setInterval(tick, 100);
+    voiceUi("rec");
+    tick();
+  }
+
+  function stopRecording(cancel) {
+    const r = rec;
+    if (!r) return;
+    rec = null;
+    r.cancelled = cancel;
+    clearInterval(r.timer);
+    try { if (r.recorder.state !== "inactive") r.recorder.stop(); } catch (_) { /* already stopped */ }
+    r.stream.getTracks().forEach((t) => t.stop()); // releases the microphone (Windows' indicator goes off)
+    r.ctx.close().catch(() => {});
+    if (cancel) voiceUi("idle");
+  }
+
+  async function finishRecording(r) {
+    if (r.cancelled) return;
+    if (!r.chunks.length) { voiceUi("idle"); toast("That was too short. Click 🎤, speak, then click it again.", true); return; }
+    transcribing = true;
+    voiceUi("busy", "Turning your words into text…");
+    try {
+      const wav = await toWav16k(new Blob(r.chunks, { type: r.recorder.mimeType }));
+      const res = await invoke("transcribe", { audio: base64(wav) });
+      const text = (res.text || "").trim();
+      if (!text) { toast("I didn't catch anything. Try again a little closer to the microphone."); return; }
+      const before = input.value.trimEnd();
+      input.value = before ? `${before} ${text}` : text;
+      autosize();
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      if (res.auto_send && !busy) ask(input.value);
+    } catch (e) {
+      toast(errText(e), true);
+    } finally {
+      transcribing = false;
+      voiceUi("idle");
+    }
+  }
+
+  /// A recording the WebView can decode → 16 kHz mono 16-bit PCM WAV, the format sent for transcription.
+  async function toWav16k(blob) {
+    const ac = new AudioContext();
+    let audio;
+    try { audio = await ac.decodeAudioData(await blob.arrayBuffer()); }
+    catch (_) { throw new Error("The recording could not be read. Try again."); }
+    finally { ac.close().catch(() => {}); }
+    const rate = 16000;
+    const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(audio.duration * rate)), rate); // mixes down to mono
+    const src = off.createBufferSource();
+    src.buffer = audio; src.connect(off.destination); src.start();
+    const pcm = (await off.startRendering()).getChannelData(0);
+    const view = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const ascii = (at, s) => { for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i)); };
+    ascii(0, "RIFF"); view.setUint32(4, 36 + pcm.length * 2, true); ascii(8, "WAVEfmt ");
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); // PCM, mono
+    view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    ascii(36, "data"); view.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Uint8Array(view.buffer);
+  }
+
+  function base64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }
+
+  mic.addEventListener("click", () => (rec ? stopRecording(false) : startRecording()));
+  document.addEventListener("keydown", (e) => {
+    if (mic.hidden || document.querySelector("dialog[open]")) return;
+    if (e.ctrlKey && e.code === "Space" && !e.repeat) {
+      e.preventDefault();
+      if (rec) stopRecording(false); else startRecording();
+    } else if (e.key === "Escape" && rec) {
+      e.preventDefault();
+      stopRecording(true);
+      toast("Recording cancelled.");
+    }
+  });
+
   async function refreshConversations() {
     try { conversations = await invoke("list_conversations"); } catch (_) { conversations = []; }
     const sel = $("conv-select");
@@ -826,8 +974,25 @@
     $("cloud-warn").hidden = meta.local;
     document.querySelectorAll(".cloud-name").forEach((n) => { n.textContent = meta.label; });
     $("test-result").textContent = ""; $("test-result").className = "test-result";
+    voiceNote();
     loadModels();
   }
+
+  /// Voice input uses the Gemini key whichever provider answers the chat: say whether there is one.
+  function voiceNote() {
+    const g = saved.providers.gemini, d = draft.gemini || {};
+    const typed = currentProv === "gemini" ? $("f-key").value.trim() : d.api_key;
+    const hasKey = !!typed || (g.has_api_key && !d.clear_api_key);
+    const off = $("v-engine").value === "off";
+    $("v-model").placeholder = `Same as Google Gemini (${d.model || g.model})`;
+    const note = $("v-key-note");
+    note.textContent = off ? "The microphone button is hidden." : hasKey ? "Uses your Google Gemini API key."
+      : "Needs a Google Gemini API key: select Google Gemini above, paste the key, then select your chat provider again and Save.";
+    note.className = "help" + (!off && !hasKey ? " warn-text" : "");
+    ["v-model", "v-lang", "v-auto", "v-hints"].forEach((id) => { $(id).disabled = off; });
+  }
+  $("v-engine").addEventListener("change", voiceNote);
+  $("f-key").addEventListener("input", voiceNote);
 
   // Fill the model dropdown from the provider's server (Ollama /api/tags, Gemini/Kimi /models).
   let modelsToken = 0;
@@ -874,6 +1039,9 @@
     $("f-ctx").value = saved.num_ctx; $("f-think").value = saved.think || "";
     $("f-temp").value = saved.temperature; $("f-user").value = saved.user_name || "";
     $("config-file").textContent = saved.config_file; $("config-file").title = saved.config_file;
+    const v = saved.voice || {};
+    $("v-engine").value = v.engine || "gemini"; $("v-model").value = v.model || ""; $("v-lang").value = v.language || "auto";
+    $("v-auto").checked = !!v.auto_send; $("v-hints").checked = v.name_hints !== false;
     showProvider(currentProv);
     if (saved.load_error) { $("test-result").textContent = saved.load_error; $("test-result").className = "test-result bad"; }
   }
@@ -882,7 +1050,9 @@
     const providers = {};
     for (const [name, d] of Object.entries(draft)) { const { _key_typed, ...rest } = d; providers[name] = rest; }
     return { provider: currentProv, providers, temperature: Number($("f-temp").value || 0.2),
-             num_ctx: Number($("f-ctx").value || 16384), think: $("f-think").value, user_name: $("f-user").value.trim() };
+             num_ctx: Number($("f-ctx").value || 16384), think: $("f-think").value, user_name: $("f-user").value.trim(),
+             voice: { engine: $("v-engine").value, model: $("v-model").value.trim(), language: $("v-lang").value,
+                      auto_send: $("v-auto").checked, name_hints: $("v-hints").checked } };
   }
   async function openSettings() {
     try { saved = await invoke("get_settings"); } catch (e) { toast("Could not load settings: " + errText(e), true); return; }
@@ -904,7 +1074,7 @@
   $("settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const b = $("save-settings"); b.disabled = true;
-    try { saved = await invoke("save_settings", { patch: fullPatch() }); dlg.close(); health(); }
+    try { saved = await invoke("save_settings", { patch: fullPatch() }); dlg.close(); health(); applyVoice(saved); }
     catch (err) { $("test-result").textContent = errText(err); $("test-result").className = "test-result bad"; }
     finally { b.disabled = false; }
   });
@@ -922,6 +1092,7 @@
     if (dlg.open) { dlg.close(); openSettings(); }
     if (pdlg.open) fillProfile(profileCache);
     health();
+    invoke("get_settings").then(applyVoice).catch(() => {});
     if (currentFolder) loadList(false);
     return true;
   }
@@ -1106,6 +1277,7 @@
 
   // ------------------------------------------------------------------ start
   invoke("get_profile").then((p) => { profileCache = p; }).catch(() => {});
+  invoke("get_settings").then(applyVoice).catch(() => {});
   invoke("app_info").then((i) => {
     document.title = `Inbox Chat ${i.version}${i.demo ? " — demo" : ""}`;
     $("help-version").textContent = `Inbox Chat ${i.version}`;

@@ -17,6 +17,7 @@ pub mod store;
 pub mod text;
 pub mod tools;
 pub mod transfer;
+pub mod voice;
 
 /// Sample mailbox for tests and `--demo` (try the app without Outlook).
 pub mod fake_mail;
@@ -239,6 +240,26 @@ async fn chat(state: tauri::State<'_, Shared>, conversation_id: Option<String>, 
                 Err(e.0)
             }
         }
+    }).await?
+}
+
+/// Voice input: a recording from the chat panel (base64 WAV) as text, transcribed by Google Gemini.
+/// The recording only lives for this request.
+#[tauri::command]
+async fn transcribe(state: tauri::State<'_, Shared>, audio: String) -> Result<Value, String> {
+    use base64::Engine;
+    let st = state.inner().clone();
+    blocking(move || {
+        if audio.len() > voice::MAX_BASE64 {
+            return Err("Recordings can be 3 minutes at most.".to_string());
+        }
+        let wav = base64::engine::general_purpose::STANDARD.decode(audio.trim())
+            .map_err(|_| "The recording could not be read.".to_string())?;
+        drop(audio);
+        let cfg = st.agent.settings.get();
+        let hints = if cfg.voice.name_hints { st.agent.tools.ctx.voice_hints(50) } else { vec![] };
+        let t = voice::transcribe(&cfg, &wav, &hints)?;
+        Ok(json!({"text": t.text, "seconds": t.secs, "auto_send": cfg.voice.auto_send}))
     }).await?
 }
 
@@ -579,8 +600,16 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state)
+        // Voice input: the app's own page may use the microphone without WebView2 asking each time; it
+        // records only after the user clicks 🎤 (or presses Ctrl+Space). Other permissions, and any other
+        // page, get WebView2's normal handling. Email HTML can't ask: its iframe runs no scripts.
+        .on_permission_request(|webview, kind| {
+            use tauri::webview::{PermissionKind, PermissionResponse};
+            let own_page = webview.url().ok().is_some_and(|u| u.host_str() == Some("tauri.localhost"));
+            if kind == PermissionKind::Microphone && own_page { PermissionResponse::Allow } else { PermissionResponse::Default }
+        })
         .invoke_handler(tauri::generate_handler![
-            health, get_settings, save_settings, test_settings, chat, app_info, welcome_done, export_settings, import_settings,
+            health, get_settings, save_settings, test_settings, chat, transcribe, app_info, welcome_done, export_settings, import_settings,
             list_conversations, load_conversation, delete_conversation,
             folders, messages, open_message, message_thread, open_in_outlook,
             attachment_open, attachment_preview, open_url,

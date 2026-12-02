@@ -27,6 +27,7 @@
     <li><a href="#ollama">Setting up Ollama</a></li>
     <li><a href="#cloud">Using a cloud provider</a></li>
     <li><a href="#connection">Model list, proxy and options</a></li>
+    <li><a href="#voice">Voice input</a></li>
     <li><a href="#profile">Profile: about you</a></li>
     <li><a href="#style">Profile: writing style</a></li>
     <li><a href="#behaviour">Profile: learning &amp; behaviour</a></li>
@@ -89,7 +90,28 @@
   <tr><td><b>Your name</b></td><td class="wrap">So the assistant writes from your point of view.</td></tr>
 </table>
 
-<h2 id="profile">5. Profile: about you</h2>
+<h2 id="voice">5. Voice input</h2>
+<p>The <span class="ui">🎤</span> button in the chat turns what you say into text (see <a href="guide.html#voice">Speaking instead of typing</a>).
+  Google Gemini does the transcription, so it needs a <b>Gemini API key</b> even if another provider answers the chat. To add one while you
+  chat with another provider: in Settings select <span class="ui">Google Gemini</span>, paste the key, select your chat provider again and save.</p>
+<table>
+  <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
+  <tr><td><b>Speech to text</b></td><td>Google Gemini</td><td class="wrap"><i>Off</i> hides the microphone button.</td></tr>
+  <tr><td><b>Model</b></td><td>empty</td><td class="wrap">The Gemini model that transcribes. Empty uses the model chosen for Google Gemini;
+    a Flash model is quick enough (a few seconds).</td></tr>
+  <tr><td><b>I speak</b></td><td class="wrap">Arabic, English or both mixed</td><td class="wrap">Choose <i>Mostly Arabic</i> or
+    <i>Mostly English</i> if you rarely mix the two.</td></tr>
+  <tr><td><b>Send the message as soon as I stop speaking</b></td><td>off</td><td class="wrap">Off: the text waits in the box for you to
+    check it and press <kbd>Enter</kbd>.</td></tr>
+  <tr><td><b>Spell names right</b></td><td>on</td><td class="wrap">Sends the names of the 50 people you write to most, and your department
+    name and keywords, with each recording, so they come out spelled as in your mailbox.</td></tr>
+</table>
+<div class="callout warn"><span class="t">Recordings go to Google.</span> Each recording is sent to Google Gemini to be turned into text,
+  under Google's terms. On the <b>free tier</b> those terms let Google use what you send to improve its products, and people may review
+  it; this doesn't apply to a key from a Google Cloud project with billing turned on (paid tier). The recording is not saved on this PC
+  or in the chat: only the text is kept, as your message.</div>
+
+<h2 id="profile">6. Profile: about you</h2>
 <p><span class="ui">Profile → About me &amp; department</span> tells the app who you are, so it can mark what concerns you and
   understand your work.</p>
 <table>
@@ -106,7 +128,7 @@
     reads it with every request. Keep it free of personal or confidential details.</td></tr>
 </table>
 
-<h2 id="style">6. Profile: writing style</h2>
+<h2 id="style">7. Profile: writing style</h2>
 <p><span class="ui">Profile → Writing style</span> controls how drafts look. The app applies it itself, so every draft is consistent
   whatever the model writes.</p>
 <table>
@@ -125,7 +147,7 @@
   joins correctly: <span class="ar" dir="rtl">ل + الأستاذ خالد ← للأستاذ خالد</span>. Choose an Arabic font (e.g. Sakkal Majalla) and tick
   <span class="ui">Right-to-left</span>. The preview under the fields shows the result.</div>
 
-<h2 id="behaviour">7. Profile: learning &amp; behaviour</h2>
+<h2 id="behaviour">8. Profile: learning &amp; behaviour</h2>
 <table>
   <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
   <tr><td><b>Mark emails as read</b></td><td>on</td><td class="wrap">Marks an email read in Outlook when you open it or the assistant works on it.</td></tr>
@@ -137,7 +159,7 @@
 <p><span class="ui">Learn now</span> starts a learning run at once; <span class="ui">Forget learned replies</span> deletes what was learned and
   the saved ✨ panels (your emails are not affected).</p>
 
-<h2 id="files">8. Settings files (import / export)</h2>
+<h2 id="files">9. Settings files (import / export)</h2>
 <p><span class="ui">Settings → Import / export</span> saves the AI settings and your Profile (department, keywords, language, writing style,
   learning options) as one file, and loads such a file on another PC or for another person. Use it to:</p>
 <ul>
@@ -159,7 +181,7 @@
 }</code></pre>
 <p class="muted">Either part may be left out; missing fields keep their current values.</p>
 
-<h2 id="advanced">9. Advanced: start options</h2>
+<h2 id="advanced">10. Advanced: start options</h2>
 <p>For administrators and power users. Environment variables give starting values; anything saved in Settings takes precedence.</p>
 <table>
   <tr><th>Option</th><th>Effect</th></tr>

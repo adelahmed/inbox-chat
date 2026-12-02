@@ -155,6 +155,19 @@ textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent
 .send { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 0 14px; height: 40px; font-weight: 600; }
 .send:disabled { opacity: .5; cursor: default; }
 .hint { padding: 0 12px 8px; font-size: 11.5px; color: var(--muted); background: var(--panel); }
+/* voice input: idle → recording (red, ring follows the voice level) → transcribing (pulsing) */
+.mic { flex: none; width: 40px; height: 40px; display: grid; place-items: center; padding: 0; border: 1px solid #d1d5db;
+       border-radius: 8px; background: var(--panel); color: var(--muted); }
+.mic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.mic svg rect { fill: currentColor; stroke: none; }
+.mic:hover { color: var(--accent); border-color: var(--accent); }
+.mic.rec { background: var(--bad); border-color: var(--bad); color: #fff;
+           box-shadow: 0 0 0 calc(2px + var(--lvl, 0) * 9px) rgba(185, 28, 28, .22); transition: box-shadow .08s linear; }
+.mic.busy { color: var(--accent); border-color: var(--accent); cursor: progress; }
+.mic.busy svg { animation: mic-wait 1s ease-in-out infinite; }
+@keyframes mic-wait { 50% { opacity: .25; } }
+.voice-status { color: var(--bad); font-weight: 600; }
+.voice-status.busy { color: var(--muted); font-weight: normal; }
 
 /* ---- dialogs ---- */
 dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(560px, calc(100vw - 32px));
