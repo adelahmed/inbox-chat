@@ -125,6 +125,7 @@ pub fn sample_profile() -> crate::profile::Profile {
             font_family: "Sakkal Majalla".into(),
             font_size_pt: 14.0,
             rtl: true,
+            instructions: "لا تستخدم صيغة المبني للمجهول؛ استخدم «تم» أو «يتم» مع المصدر.\nKeep replies under 120 words.".into(),
         },
         ..Profile::default()
     }

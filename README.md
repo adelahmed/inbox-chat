@@ -1,10 +1,11 @@
 # Inbox Chat
 
-A Windows desktop app that puts an AI assistant next to your **classic Outlook** mailbox. It shows your
-folders, messages and a reading pane like Outlook does, and adds a chat where you can ask about your mail
-and have replies, forwards and new emails prepared for you.
+A Windows desktop app that puts an AI assistant next to your work mailbox: through **classic Outlook**,
+or straight from your organisation's **on-premises Exchange server** when Outlook isn't installed. It shows
+your folders, messages and a reading pane like Outlook does, and adds a chat where you can ask about your
+mail and have replies, forwards and new emails prepared for you.
 
-**It never sends email.** Everything it writes is saved in Outlook's **Drafts** folder; you review and
+**It never sends email.** Everything it writes is saved in your mailbox's **Drafts** folder; you review and
 send from Outlook yourself.
 
 You choose the model: a local [Ollama](https://ollama.com) model (mail stays on your network) or a cloud
@@ -12,13 +13,17 @@ LLM: OpenAI ChatGPT, Anthropic Claude, Google Gemini or Moonshot Kimi.
 
 ## Download
 
-**[⬇ InboxChat.exe — version 0.3.0](../../releases/latest/download/InboxChat.exe)** ·
-[what's new](../../releases/tag/v0.3.0) · [all releases](../../releases)
+**[⬇ InboxChat.exe — version 0.4.0](../../releases/latest/download/InboxChat.exe)** ·
+[what's new](../../releases/tag/v0.4.0) · [all releases](../../releases)
 
-New in 0.3.0: **[voice input](#voice-input)** — speak to the assistant in Arabic, English or both.
+New in 0.4.0: **[Exchange without Outlook](#exchange-without-outlook)** — connect straight to an on-premises
+Exchange server; **✨ Fill in from my emails** in Profile; **Additional instructions** the assistant follows
+whenever it writes for you; a font list from your PC; and a **Microphone check**.
 
 - Windows 10 or 11 with the WebView2 runtime (built into Windows 11 and current Windows 10).
-- **Classic** Outlook (the desktop app). The *new* Outlook can't be automated, so it isn't supported.
+- **Classic** Outlook (the desktop app), **or** an account on an on-premises Exchange server with Exchange
+  Web Services (EWS) — see [Exchange without Outlook](#exchange-without-outlook). The *new* Outlook can't be
+  automated, so it isn't supported.
 - No installer and no admin rights: the `.exe` runs as is. It isn't code-signed, so Windows SmartScreen
   may warn the first time: *More info → Run anyway*.
 - For voice input (optional): a microphone and a Google Gemini API key — see [Voice input](#voice-input).
@@ -34,6 +39,10 @@ On a new installation a welcome window offers two ways in:
 2. **Set up manually** — open **Settings**, pick a provider and model (and paste an API key for a cloud
    provider), then open **Profile** and describe yourself: how you appear in To/CC, your team, its
    keywords, the language you write in and, if you like, your greeting and sign-off.
+   **✨ Fill in from my emails** suggests the About-me fields from your recent mail for you to review.
+
+Without classic Outlook on the PC, click **Mailbox** (or *Connect to Exchange…* in the welcome window)
+and sign in to your Exchange server.
 
 Nothing about any particular person or organisation is built in; every user starts from neutral defaults.
 
@@ -54,8 +63,13 @@ browser.
 - **✨ panel.** For each email you open: a short summary, what you need to do, and a suggested reply in
   your style, editable and saved to Drafts with one click.
 - **Your writing style, applied by code.** Greeting (one recipient / several / special people), sign-off,
-  font and direction are added to every draft whatever the model writes. Arabic greetings join
-  correctly (ل + ال → لل).
+  font (any font installed on the PC) and direction are added to every draft whatever the model writes.
+  Arabic greetings join correctly (ل + ال → لل).
+- **Additional instructions.** Your own rules for everything the assistant writes for you — e.g. «don't
+  use the passive voice; write تم / يتم + the verbal noun» — applied to drafts, replies and suggestions.
+- **Profile auto-fill.** *✨ Fill in from my emails* reads your recent mail and suggests how you appear in
+  To/CC, how colleagues mention you, your job title, department, keywords, mailing lists and background.
+  Nothing is saved until you review it and click Save.
 - **Learning.** The app reads Sent Items in the background and keeps, on this PC only, your past replies
   (as examples of tone and length) and who you write to (so "Sara" or «سارة» resolves to the right
   address; when several people match, it asks instead of guessing).
@@ -67,6 +81,28 @@ browser.
 - **Safe reading pane.** Email HTML is sandboxed (scripts never run), external pictures aren't
   downloaded, links ask before opening, risky attachment types are refused, and opened attachments are
   marked as downloaded from the internet so Office uses Protected View.
+
+## Exchange without Outlook
+
+**Mailbox** (top bar) chooses where mail comes from: **classic Outlook** on this PC (the default) or an
+**Exchange server**, reached directly over Exchange Web Services (EWS) — the same reading, drafts and
+learning, without Outlook installed. On-premises Exchange (2013 SP1 or later) only; Exchange Online
+(Microsoft 365) works through classic Outlook.
+
+- **Sign-in:** user name and password (Negotiate/Kerberos, NTLM, or Basic over HTTPS only), or the PC's
+  Windows sign-in. The password is encrypted with Windows DPAPI for your account, never shown again and
+  never written to a settings file.
+- **A refused password is never retried** — not by the app, not in the background — because repeated
+  attempts can lock the account. A saved password the server refuses is deleted.
+- **Certificates:** HTTPS is checked by Windows. If the server uses a certificate Windows doesn't trust
+  (an in-house certificate authority), the window shows its subject, issuer, dates and SHA-256
+  fingerprint; after you confirm it with IT, the app trusts **exactly that certificate** for that server
+  and refuses any other.
+- **Never sends, moves or deletes.** Every request is checked before it leaves the PC: only reads, saving
+  drafts (`SaveOnly` in Drafts) and marking emails as read (no read receipts) get through. Writes are
+  never retried, so a slow server can't produce duplicate drafts.
+- Connections go through the Windows proxy settings, like the rest of Windows. *Open in Outlook on the web*
+  opens an email in your browser.
 
 ## LLM providers
 
@@ -127,10 +163,12 @@ chat box: check it and press <kbd>Enter</kbd>. A recording can last up to 3 minu
 
 ## Settings files
 
-**Settings → Import / export** saves the LLM settings (voice input included) and your Profile (department,
-keywords, language, writing style, learning options) as one JSON file, and loads such a file on another PC or for another
-user. API keys are left out unless you tick *Include API keys* (they are then in plain text — keep that
-file private). Learned replies, conversations and caches are never exported.
+**Settings → Import / export** saves the LLM settings (voice input included), your Profile (department,
+keywords, language, writing style, learning options) and your Exchange server settings, if any, as one JSON
+file, and loads such a file on another PC or for another user. API keys are left out unless you tick
+*Include API keys* (they are then in plain text — keep that file private). Learned replies,
+conversations, caches, the Exchange password and a trusted certificate are never exported; imported
+Exchange settings are used once you sign in under **Mailbox**.
 
 ```json
 {
@@ -140,11 +178,13 @@ file private). Learned replies, conversations and caches are never exported.
            "providers": { "ollama": { "url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false } } },
   "profile": { "dept_name": "Customer Experience", "language": "English",
                "style": { "enabled": true, "greeting_single": "Dear {name},", "greeting_multi": "Dear all,",
-                          "signoff": "Best regards\nSam", "font_family": "Calibri", "font_size_pt": 11, "rtl": false } }
+                          "signoff": "Best regards\nSam", "font_family": "Calibri", "font_size_pt": 11, "rtl": false } },
+  "account": { "email": "sam@example.com", "username": "", "server": "mail.example.com", "port": 443,
+               "security": "tls", "auth": "password" }
 }
 ```
 
-Either part may be left out; missing fields keep their defaults. A file is checked completely before
+Any part may be left out; missing fields keep their defaults. A file is checked completely before
 anything is saved, so a bad file changes nothing. This is a handy way for a team to share one starting
 setup (server address, model, department background) — each person then adds their own name and style.
 
@@ -152,13 +192,14 @@ setup (server address, model, department background) — each person then adds t
 
 One SQLite file per Windows user: `%APPDATA%\InboxChat\inbox-chat.db`, usually
 `C:\Users\<you>\AppData\Roaming\InboxChat\inbox-chat.db` (set `INBOX_CHAT_DB` to use another). It holds
-the settings, encrypted API keys, conversations, the short email ids (`m12`), a log of drafts the
+the settings, encrypted API keys and Exchange password, conversations, the short email ids (`m12`), a log of drafts the
 assistant saved, your profile, learned replies, correspondents, follow-ups and cached ✨ panels.
 **Don't delete it**: the app would start over as if newly installed. To back it up, close the app and
 copy the file. Help → Data & privacy shows the exact path on your PC.
 
-Nothing is written to Outlook except drafts and, if enabled in Profile, marking an email read when you
-open it.
+Nothing is written to your mailbox except drafts and, if enabled in Profile, marking an email read when
+you open it. Switching mailboxes (Outlook ↔ Exchange, or another account) clears what was learned from the
+previous one.
 
 Environment variables can preset defaults (saved settings take precedence): `INBOX_CHAT_PROVIDER`,
 `OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_THINK`, `OLLAMA_USE_PROXY`, the API key
@@ -175,10 +216,11 @@ cargo run -- --demo                       # the app on the sample mailbox
 cargo build --release                     # target\release\inbox-chat.exe
 cargo run --bin outlook-selftest          # read-only checks against your real Outlook (prints counts only)
 cargo run --bin outlook-selftest -- --bodies   # what the reading pane gets for recent Inbox items (counts only)
+cargo run --bin outlook-selftest -- --ews     # the same read-only checks on the Exchange mailbox signed in under Mailbox
 cargo run --bin outlook-selftest -- --voice clip.wav   # transcribe a 16-bit PCM WAV with your saved voice settings
 ```
 
-**Releases.** Pushing a tag that matches the version in `Cargo.toml` (e.g. `v0.3.0`) runs
+**Releases.** Pushing a tag that matches the version in `Cargo.toml` (e.g. `v0.4.0`) runs
 [`.github/workflows/release.yml`](.github/workflows/release.yml): tests, a release build, and a GitHub
 Release with `InboxChat.exe` and its SHA-256 checksum attached. The download link above always points
 to the newest one.
@@ -186,11 +228,14 @@ to the newest one.
 | Path                                                                          |                                                                                                                                                    |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/outlook/`                                                              | Classic Outlook over COM on one dedicated thread. `dispatch.rs` is a small late-binding IDispatch helper that refuses any method named `Send`. |
+| `src/ews/`                                                                  | Exchange Web Services: SOAP requests and parsing, the send/move/delete guard, and the WinHTTP transport (sign-in, proxy, certificate pinning) |
+| `src/account.rs`, `src/source.rs`                                         | The Exchange account (DPAPI password) and the switch between Outlook, Exchange and the sample mailbox                                           |
 | `src/mail.rs`, `src/fake_mail.rs`                                         | The mailbox interface, and the sample mailbox used by tests and `--demo`                                                                         |
 | `src/rtf.rs`                                                                | Rich-text bodies (meeting invitations): recovers HTML wrapped in RTF, converts plain RTF                                                           |
 | `src/tools.rs`                                                              | The tools the LLM can call, and short email ids                                                                                                    |
 | `src/llm.rs`, `src/agent.rs`                                              | Provider backends (Ollama, Anthropic, OpenAI-compatible) and the tool-calling loop                                                                 |
 | `src/profile.rs`, `src/context.rs`, `src/learn.rs`, `src/followup.rs` | Profile and writing style, relevance badges, Arabic/Latin name matching, learning, follow-ups                                                      |
+| `src/autofill.rs`, `src/winsys.rs`                                        | Profile auto-fill from recent mail; Windows helpers (installed fonts, microphone privacy, opening links)                                         |
 | `src/settings.rs`, `src/transfer.rs`, `src/store.rs`                    | Settings with DPAPI-encrypted keys, settings files, the SQLite store                                                                               |
 | `src/lib.rs`                                                                | The commands the window calls                                                                                                                      |
 | `ui/`                                                                       | The window: `index.html`, `app.css`, `app.js` (no frameworks)                                                                                |
@@ -200,12 +245,17 @@ to the newest one.
 
 - **Outlook isn't open:** the app starts classic Outlook minimized and connects once it has loaded. If
   it still can't connect, finish any Outlook prompt (profile, password) and click ⟳ in Folders.
+- **Exchange sign-in fails:** check the user name (`DOMAIN\name` or `name@domain`) and type the password
+  again — the app won't retry on its own. *HTTP 404* means EWS isn't at that address (ask IT for the EWS
+  URL); *HTTP 403* that EWS may be off for your account. Help → Troubleshooting lists every message.
 - **"A program is trying to access e-mail…"**: Outlook's object-model guard, set by IT policy.
 - **LLM status is red:** start Ollama or fix its URL; for cloud providers check the key and, on a
   corporate network, tick *Use proxy* (a PAC-only proxy needs its address typed in). For TLS errors
   behind an inspecting proxy, set `INBOX_CHAT_CA_BUNDLE`.
-- **Microphone blocked:** Windows Settings → Privacy & security → Microphone: turn on *Microphone
-  access* and *Let desktop apps access your microphone* (IT policy may lock this on company PCs).
+- **The microphone doesn't work:** Settings → *Check the microphone…* checks Windows' privacy switches
+  (and IT policy), lets you pick the microphone to use and tests the sound level without recording.
+  Windows Settings → Privacy & security → Microphone: turn on *Microphone access* and *Let desktop apps
+  access your microphone* (IT policy may lock this on company PCs).
 - **"No sound reached the microphone":** Windows is recording from another input (or a muted one):
   Windows Settings → System → Sound → Input.
 - **"Voice input uses Google Gemini … Add a Gemini API key":** see the [requirements](#voice-input);

@@ -1,6 +1,7 @@
 # CLAUDE.md — Inbox Chat (Rust + Tauri 2)
 
-Windows desktop client for **classic Outlook** with an LLM assistant: folder tree + message list | reading
+Windows desktop client for **classic Outlook** or an **on-premises Exchange server** (EWS, no Outlook needed) with an
+LLM assistant: folder tree + message list | reading
 pane (✨ insights panel, body, attachments, thread history) | chat. Public, MIT-licensed; see README.md.
 Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored, loaded automatically).
 
@@ -16,11 +17,25 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
      (`text::invitation_details`, Arabic/RTL or English); never `MeetingItem.Forward()`. See `build_forward`.
    - Other drafts are written by `write_message`: HTMLBody for mail; items without HTMLBody via the hidden
      Word editor (`GetInspector.WordEditor`), closed after Save; plain Body as a last resort.
+   - **Exchange (EWS):** `ews::soap::guard_request` allows only the read operations, `CreateItem`
+     `MessageDisposition="SaveOnly"` into drafts, and `UpdateItem` of a draft's body or `IsRead`; it runs in
+     `EwsClient::call` **and** in every transport right before bytes go out (keep both). Busy retries are for
+     reads only; **writes are never retried** (a duplicate draft is worse than an error). Mark-as-read sends
+     `SuppressReadReceipts="true"`. A meeting invitation is forwarded as a new message with the item attached
+     (MIME → ItemAttachment, else an `.eml` file).
 2. **Outlook not running:** `Conn::namespace` checks for OUTLOOK.EXE (Toolhelp) and, if absent, starts
    classic Outlook via ShellExecute `outlook.exe /recycle` (minimized, no focus), then polls `connect()` for
    up to 90 s; at most one relaunch every 2 min. Never rely on CoCreateInstance to start it (a hidden
    automation instance that dies with the app).
-3. **All COM goes through `OutlookMail::run`** (one STA thread, `CoInitializeEx`). Closures get `&Disp`
+3. **Exchange sign-in: never retry a refused password** (it can lock the account). `WinHttp` sets `refused`
+   and makes no further request; `account::forget_if_saved` deletes a refused saved password so no later start
+   tries it; the Mailbox window never signs in by itself. Basic only over HTTPS; Negotiate > NTLM > Basic.
+   The password is DPAPI-encrypted (`account::save_password`), never exported, never sent to the window.
+   Untrusted certificates are shown (subject, issuer, dates, SHA-256) and trusted only by the user: the pin is
+   the exact SHA-256, checked at `SENDING_REQUEST` and again before the body is written; a changed server or
+   port clears it. The mail source is `source::MailSwitch` (Outlook / Exchange / Sample mailbox); switching
+   to another mailbox clears learned data keyed by item ids (`Store::forget_mailbox_items`).
+3a. **All COM goes through `OutlookMail::run`** (one STA thread, `CoInitializeEx`). Closures get `&Disp`
    (the Namespace) and return plain data — never let a `Disp` escape. **Writes use `run(false, …)`** so a
    reconnect can't duplicate a draft.
 4. **Mail content goes only to the LLM provider chosen in Settings.** API keys stay in Rust:
@@ -39,7 +54,9 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
    frame CSS (they squeeze columns to a letter each); wide content scrolls sideways.
 6. **Tests:** `cargo test --lib` must pass; extend `fake_mail.rs` + tests for every change. Real-Outlook
    checks go in `src/bin/outlook-selftest.rs` and must stay **read-only and print no mail content**
-   (counts, lengths, yes/no only). UI checks: `--demo` only, so no real mail appears in screenshots.
+   (counts, lengths, yes/no only); `--ews` runs the same `mailbox_checks` on the Exchange account saved in
+   the app. EWS is tested against `ews/fake.rs` (a fake Exchange that also runs the guard) and the WinHTTP
+   transport against local `tiny_http` servers. UI checks: `--demo` only, so no real mail appears in screenshots.
 7. **Nobody's personal or organisation data in code, defaults, tests or fixtures.** Defaults are neutral
    (writing style off, empty profile, Ollama on localhost). Tests and `--demo` use the fictional
    `fake_mail::sample_profile()` and sample mailbox. Personal setups belong in a user's settings file.
@@ -65,7 +82,9 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
     prefixes, request phrases, '?' outside links — no bare nouns, no substrings) still waiting for a reply
     from a To recipient; shown for the last 10 days, still-waiting only, no status labels. Closed and
     dismissed rows are never re-checked.
-14. **Settings files** (`transfer.rs`): `{"format": "inbox-chat-settings", "version": 1, "llm", "profile"}`.
+14. **Settings files** (`transfer.rs`): `{"format": "inbox-chat-settings", "version": 1, "llm", "profile", "account"}`
+    (`account` = Exchange server settings: never the password, the pin or the display name; importing it doesn't
+    switch the source, signing in does).
     Import validates everything before saving anything; unknown providers are skipped with a note; a newer
     `version` is refused; missing keys keep the saved ones. New installations get a welcome dialog
     (`app_info.first_run`) offering import.
@@ -87,6 +106,15 @@ src/lib.rs              Tauri commands (async → spawn_blocking), AppState, --d
 src/outlook/mod.rs      OutlookMail: COM thread + MailStore impl (folder tree, paging, read_full: HTMLBody or
                         RTFBody→HTML, inline cid images, attachments, forwards with Recipients.Resolve)
 src/outlook/dispatch.rs Late-bound IDispatch (GetIDsOfNames/Invoke), OwnedVariant (VariantClear on drop), byte arrays
+src/ews/mod.rs          EwsMail: MailStore over Exchange Web Services (port of the mobile edition); errors → MailError
+src/ews/soap.rs         Envelope, XML helpers, guard_request (the never-send guard), EwsClient (busy retries for reads)
+src/ews/requests.rs     Request bodies (FindItem paging, AQS search, GetConversationItems, ResolveNames, drafts, IsRead)
+src/ews/parse.rs        Responses → Item / folders / attachments / names; ews/http.rs = WinHTTP transport (proxy, sign-in,
+                        pinning); ews/fake.rs + ews/tests.rs = fake Exchange and its tests
+src/account.rs          Exchange account (security tls / tls_trusted / none, auth password / windows), DPAPI password
+src/source.rs           MailSwitch (the current mail source) + Offline store; exchange() builds the EWS store
+src/autofill.rs         Profile → "Fill in from my emails" (40 received + 15 sent closings → suggested About-me fields)
+src/winsys.rs           Windows helpers: installed fonts A→Z, microphone privacy (incl. IT policy), shell_open
 src/rtf.rs              RTFBody → HTML: \fromhtml de-encapsulation ([MS-OXRTFEX] 2.2.3.2), plain RTF conversion
 src/mail.rs             MailStore trait + data types; dasl_filter, split_recipients, safe_file_name
 src/fake_mail.rs        Sample mailbox + sample_profile() (tests + --demo); address book with an ambiguous "Rania"
@@ -165,12 +193,16 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
 cargo test --lib                         # all unit tests (no Outlook needed)
 cargo run -- --demo                      # sample mailbox
 cargo run --bin outlook-selftest [-- --bodies | --followups | --llm]   # read-only, counts only
+cargo run --bin outlook-selftest -- --ews  # the same read-only checks on the Exchange account saved in the app
 cargo run --bin outlook-selftest -- --voice clip.wav ["name; name"]  # transcribe a test WAV with the saved Gemini settings
 cargo build --release                    # release exe; CI builds and publishes it on a v* tag
 ```
 
 UI screenshots: launch with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and
-Playwright `connect_over_cdp`, always with `--demo`. Voice input in the UI: add
+Playwright `connect_over_cdp`, always with `--demo`. The page's CSP blocks Playwright's `wait_for_function`
+(it evaluates strings): poll with `page.evaluate`. To fake backend answers (e.g. the Mailbox window's
+certificate and refused-password flows), replace `window.__TAURI__` with `Object.defineProperty` (Tauri freezes
+`__TAURI__.core`); `app.js` looks `invoke` up on every call. Voice input in the UI: add
 `--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<clip.wav>%noloop` (no fake-UI flag: the
 app's own permission handler must grant the microphone), point Gemini at a fake server with `save_settings`,
 and set `WEBVIEW2_USER_DATA_FOLDER` to a scratch folder when another copy of the app is running (WebView2

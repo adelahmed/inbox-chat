@@ -1,8 +1,11 @@
-//! Inbox Chat desktop: chat with your classic Outlook mailbox through a local Ollama model or a cloud
-//! LLM (OpenAI ChatGPT, Anthropic Claude, Google Gemini, Moonshot Kimi).
+//! Inbox Chat desktop: chat with your mailbox (classic Outlook, or an on-premises Exchange server over EWS)
+//! through a local Ollama model or a cloud LLM (OpenAI ChatGPT, Anthropic Claude, Google Gemini, Moonshot Kimi).
 //! It can never send email — replies and new messages are saved to Drafts only.
 
+pub mod account;
 pub mod agent;
+pub mod autofill;
+pub mod ews;
 pub mod context;
 pub mod followup;
 pub mod learn;
@@ -13,11 +16,13 @@ pub mod rtf;
 #[cfg(windows)]
 pub mod outlook;
 pub mod settings;
+pub mod source;
 pub mod store;
 pub mod text;
 pub mod tools;
 pub mod transfer;
 pub mod voice;
+pub mod winsys;
 
 /// Sample mailbox for tests and `--demo` (try the app without Outlook).
 pub mod fake_mail;
@@ -35,7 +40,10 @@ use tools::MailTools;
 pub struct AppState {
     agent: ChatAgent,
     store: Arc<Store>,
+    /// The mail source in use (`switch`, as the tools see it).
     mail: Arc<dyn MailStore>,
+    /// Outlook or Exchange: swapped by signing in to Exchange or going back to Outlook.
+    switch: Arc<source::MailSwitch>,
     /// One chat turn at a time (single-user desktop app).
     chat_lock: Mutex<()>,
     storage_warning: Option<String>,
@@ -121,11 +129,12 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 async fn health(state: tauri::State<'_, Shared>) -> Result<Value, String> {
     let st = state.inner().clone();
     blocking(move || {
+        // "outlook" is the mailbox, whichever source it is ("source" says which).
         let outlook = match st.mail.list_folders(1) {
             Ok(f) => json!({"ok": true, "folders": f.len()}),
             Err(e) => json!({"ok": false, "error": e.to_string()}),
         };
-        json!({"outlook": outlook, "llm": st.agent.health(), "storage_warning": st.storage_warning})
+        json!({"outlook": outlook, "source": st.switch.label(), "llm": st.agent.health(), "storage_warning": st.storage_warning})
     }).await
 }
 
@@ -353,6 +362,129 @@ async fn save_profile(state: tauri::State<'_, Shared>, profile: Value) -> Result
     }).await?
 }
 
+/// Profile → "Fill in from my emails": the LLM's suggestions for the About me & department fields, from a
+/// sample of recent emails. Nothing is saved; the dialog shows them for review.
+#[tauri::command]
+async fn profile_autofill(state: tauri::State<'_, Shared>) -> Result<Value, String> {
+    let st = state.inner().clone();
+    blocking(move || autofill::suggest(&st.agent.settings.get(), st.mail.as_ref(), &st.agent.tools.ctx)).await?
+}
+
+// ------------------------------------------------------------------------------------------ mailbox source
+/// The mailbox settings for the Mailbox window (never the password: only whether one is saved).
+#[tauri::command]
+fn get_mailbox(state: tauri::State<'_, Shared>) -> Value {
+    let st = state.inner();
+    let acc = account::Account::load(&st.store);
+    let has_password = st.store.secret_get(account::PASSWORD_SECRET).ok().flatten().is_some();
+    json!({"account": acc.public(has_password), "active": st.switch.label(), "demo": st.demo})
+}
+
+/// Put a new mail source in place: no chat turn runs meanwhile; learned data keyed by the old source's item
+/// ids is forgotten when the mailbox changed, then learning starts again.
+fn switch_source(st: &AppState, mail: Arc<dyn MailStore>, label: &str, mailbox_changed: bool) {
+    let _turn = st.chat_lock.lock().unwrap_or_else(|e| e.into_inner());
+    st.switch.set(mail, label);
+    st.agent.tools.ctx.reset_identity();
+    if mailbox_changed {
+        let _ = st.store.forget_mailbox_items();
+    }
+    if let Some(tx) = &*st.learner.trigger.lock().unwrap_or_else(|e| e.into_inner()) {
+        let _ = tx.send(());
+    }
+}
+
+/// Sign in to Exchange with the Mailbox window's values and, if it works, use Exchange from now on.
+/// `password`: typed now (else the saved one, for the same server and user). `trust`: the SHA-256 of the
+/// certificate the user chose to trust after seeing it. A refused sign-in is reported, never retried.
+fn connect_exchange(st: &AppState, form: &Value, password: Option<String>, trust: Option<String>) -> Result<Value, String> {
+    use ews::EwsErr;
+    let saved = account::Account::load(&st.store);
+    let mut acc = saved.with_file_section(form)?;
+    acc.source = "exchange".into();
+    if let Some(pin) = trust.map(|t| ews_pin(&t)).filter(|t| t.len() == 64) {
+        acc.security = "tls_trusted".into();
+        acc.pinned_sha256 = pin;
+    }
+    acc.validate_exchange()?;
+    let same_login = saved.server.trim() == acc.server.trim() && saved.port == acc.port && saved.login() == acc.login();
+    let typed = password.filter(|p| !p.is_empty());
+    let had_saved = account::load_password(&st.store).is_some();
+    let password = typed.or_else(|| (acc.auth == "password" && same_login).then(|| account::load_password(&st.store)).flatten());
+    if acc.auth == "password" && password.is_none() {
+        return Err("Enter your password.".into());
+    }
+    let mail = source::exchange(&acc, password.as_deref(), account::forget_if_saved(st.store.clone(), password.clone()))?;
+    let (name, email) = match mail.sign_in() {
+        Ok(me) => me,
+        Err(EwsErr::Certificate(c)) => return Ok(json!({"ok": false, "certificate": *c})),
+        Err(EwsErr::Auth(m)) => {
+            // A refused saved password has been forgotten by `account::forget_if_saved`: trying it again could lock the account.
+            let forgotten = had_saved && account::load_password(&st.store).is_none();
+            return Ok(json!({"ok": false, "auth": true, "error": m, "password_forgotten": forgotten}));
+        }
+        Err(e) => return Ok(json!({"ok": false, "error": e.to_string()})),
+    };
+    acc.display_name = if name.trim() == email.trim() { String::new() } else { name.trim().to_string() };
+    let changed = !saved.is_exchange() || !saved.email.eq_ignore_ascii_case(&acc.email) || saved.endpoint().ok() != acc.endpoint().ok();
+    acc.save(&st.store)?;
+    match (&password, acc.auth.as_str()) {
+        (Some(p), "password") => account::save_password(&st.store, p)?,
+        _ => account::forget_password(&st.store),
+    }
+    switch_source(st, Arc::new(mail), "Exchange", changed);
+    Ok(json!({"ok": true, "display_name": name, "email": email}))
+}
+
+fn ews_pin(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_hexdigit()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+#[tauri::command]
+async fn mailbox_connect(state: tauri::State<'_, Shared>, account: Value, password: Option<String>,
+                         trust: Option<String>) -> Result<Value, String> {
+    let st = state.inner().clone();
+    if st.demo {
+        return Err("Demo mode uses the sample mailbox; restart the app without --demo to connect a mailbox.".into());
+    }
+    blocking(move || connect_exchange(&st, &account, password, trust)).await?
+}
+
+/// Go back to classic Outlook. `forget_password`: also delete the saved Exchange password.
+#[tauri::command]
+async fn mailbox_use_outlook(state: tauri::State<'_, Shared>, forget_password: Option<bool>) -> Result<Value, String> {
+    let st = state.inner().clone();
+    if st.demo {
+        return Err("Demo mode uses the sample mailbox; restart the app without --demo to connect a mailbox.".into());
+    }
+    blocking(move || {
+        let mut acc = account::Account::load(&st.store);
+        let was_exchange = acc.is_exchange();
+        acc.source = "outlook".into();
+        acc.save(&st.store)?;
+        if forget_password.unwrap_or(false) {
+            account::forget_password(&st.store);
+        }
+        if was_exchange || st.switch.label() != "Outlook" {
+            switch_source(&st, mail_store(), "Outlook", was_exchange);
+        }
+        Ok(json!({"ok": true}))
+    }).await?
+}
+
+/// The mail source to start with: Exchange when chosen (offline until signed in if no password is saved).
+fn initial_source(store: &Arc<Store>) -> (Arc<dyn MailStore>, &'static str) {
+    let acc = account::Account::load(store);
+    if !acc.is_exchange() {
+        return (mail_store(), "Outlook");
+    }
+    let password = account::load_password(store);
+    match source::exchange(&acc, password.as_deref(), account::forget_if_saved(store.clone(), password.clone())) {
+        Ok(m) => (Arc::new(m), "Exchange"),
+        Err(e) => (Arc::new(source::Offline(e)), "Exchange"),
+    }
+}
+
 #[tauri::command]
 fn learning_status(state: tauri::State<'_, Shared>) -> Value {
     use std::sync::atomic::Ordering;
@@ -485,7 +617,7 @@ async fn attachment_open(state: tauri::State<'_, Shared>, id: String, index: i64
             let _ = std::fs::remove_file(&path);
             return Err(format!(".{ext} files can run code, so this app won't open them. Open the email in Outlook if you trust it."));
         }
-        shell_open(&path.display().to_string())
+        winsys::shell_open(&path.display().to_string())
     }).await?
 }
 
@@ -520,28 +652,26 @@ async fn open_url(url: String) -> Result<(), String> {
     if !(lower.starts_with("https://") || lower.starts_with("http://")) {
         return Err("Only web links (http/https) can be opened.".into());
     }
-    blocking(move || shell_open(url.trim())).await?
+    blocking(move || winsys::shell_open(url.trim())).await?
 }
 
-#[cfg(windows)]
-fn shell_open(target: &str) -> Result<(), String> {
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-    use windows::Win32::UI::Shell::ShellExecuteW;
-    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let r = ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(target), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-        if r.0 as isize <= 32 {
-            return Err(format!("Windows could not open it (no app is registered for this file type?) [code {}]", r.0 as isize));
-        }
-    }
-    Ok(())
+/// Fonts installed on this PC, A→Z (the Font list in Profile → Writing style).
+#[tauri::command]
+async fn system_fonts() -> Result<Vec<String>, String> {
+    blocking(winsys::system_fonts).await
 }
 
-#[cfg(not(windows))]
-fn shell_open(_target: &str) -> Result<(), String> {
-    Err("Opening files is only supported on Windows.".into())
+/// The Windows privacy switches that decide whether the app may use the microphone (Microphone check).
+#[tauri::command]
+fn mic_privacy() -> winsys::MicPrivacy {
+    winsys::mic_privacy()
+}
+
+/// Open one of the Windows Settings pages the Microphone check links to ("microphone", "sound").
+#[tauri::command]
+async fn open_windows_settings(page: String) -> Result<(), String> {
+    let target = winsys::settings_page(&page).ok_or("Unknown Settings page.")?;
+    blocking(move || winsys::shell_open(target)).await?
 }
 
 #[cfg(windows)]
@@ -586,14 +716,17 @@ pub fn run() {
         }
     };
     let store = Arc::new(store);
-    let mail: Arc<dyn MailStore> = if demo { Arc::new(fake_mail::FakeMail::demo()) } else { mail_store() };
+    let (first, label): (Arc<dyn MailStore>, &str) =
+        if demo { (Arc::new(fake_mail::FakeMail::demo()), "Sample mailbox") } else { initial_source(&store) };
+    let switch = Arc::new(source::MailSwitch::new(first, label));
+    let mail: Arc<dyn MailStore> = switch.clone();
     let settings = Arc::new(Settings::load(store.clone()));
     let agent = ChatAgent::new(MailTools::new(mail.clone(), store.clone()), settings);
     if demo {
         // The sample user's profile, so the demo shows greetings, sign-off and relevance tags.
         let _ = agent.tools.ctx.save(fake_mail::sample_profile());
     }
-    let state: Shared = Arc::new(AppState { agent, store, mail, chat_lock: Mutex::new(()), storage_warning,
+    let state: Shared = Arc::new(AppState { agent, store, mail, switch, chat_lock: Mutex::new(()), storage_warning,
                                             learner: Learner::default(), demo, data_file });
     start_learner(state.clone());
 
@@ -612,8 +745,9 @@ pub fn run() {
             health, get_settings, save_settings, test_settings, chat, transcribe, app_info, welcome_done, export_settings, import_settings,
             list_conversations, load_conversation, delete_conversation,
             folders, messages, open_message, message_thread, open_in_outlook,
-            attachment_open, attachment_preview, open_url,
-            get_profile, save_profile, learning_status, learn_now, forget_learning, insights, save_reply,
+            attachment_open, attachment_preview, open_url, system_fonts, mic_privacy, open_windows_settings,
+            get_profile, save_profile, profile_autofill, learning_status, learn_now, forget_learning, insights, save_reply,
+            get_mailbox, mailbox_connect, mailbox_use_outlook,
             dismiss_followup, restore_followups
         ])
         .run(tauri::generate_context!())

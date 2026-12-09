@@ -78,6 +78,8 @@
   const SPECIAL_ICON = { inbox: "📥", drafts: "📝", sent: "📤", deleted: "🗑", junk: "⚠", outbox: "📮" };
   const expanded = new Set(store.get("expanded", []));
   let currentFolder = null;   // {path, name, special}
+  let mailSource = "Outlook"; // health().source: "Outlook", "Exchange" or "Sample mailbox"
+  const onExchange = () => mailSource === "Exchange";
 
   function sortNodes(nodes) {
     const rank = (n) => (n.special ? SPECIAL_ORDER.indexOf(n.special) : 99);
@@ -117,7 +119,7 @@
   function renderFolders() { $("folder-tree").replaceChildren(renderTree(folderData)); }
 
   async function loadFolders(selectDefault) {
-    if (!folderData.length) $("folder-tree").innerHTML = '<div class="loading">Connecting to Outlook…</div>';
+    if (!folderData.length) $("folder-tree").innerHTML = `<div class="loading">Connecting to ${onExchange() ? "Exchange" : "Outlook"}…</div>`;
     try {
       folderData = await invoke("folders");
       renderFolders();
@@ -126,8 +128,11 @@
         selectFolder(inbox || { path: "inbox", name: "Inbox", special: "inbox" });
       }
     } catch (e) {
-      $("folder-tree").innerHTML = `<div class="pane-error">${esc(errText(e))}<br><button class="ghost" type="button">Try again</button></div>`;
-      $("folder-tree").querySelector("button").addEventListener("click", () => loadFolders(selectDefault));
+      $("folder-tree").innerHTML = `<div class="pane-error">${esc(errText(e))}<br><button class="ghost" type="button">Try again</button>
+        <button class="ghost" type="button" title="Classic Outlook or your Exchange server">Mailbox…</button></div>`;
+      const [again, mailbox] = $("folder-tree").querySelectorAll("button");
+      again.addEventListener("click", () => loadFolders(selectDefault));
+      mailbox.addEventListener("click", () => openMailbox());
     }
   }
   $("refresh-folders").addEventListener("click", () => loadFolders(false));
@@ -271,9 +276,10 @@
       btn("✨ Forward", "ai", () => prefill(`Forward [${m.id}] to `), "Saves a forward (with attachments) in Drafts");
       btn("✨ Summarize thread", "ai", () => ask(`Summarize the thread of [${m.id}] and list what needs my action.`));
     }
-    btn(m.is_draft ? "Open in Outlook to edit / send" : "Open in Outlook", "", async () => {
+    const app = onExchange() ? "Outlook on the web" : "Outlook";
+    btn(m.is_draft ? `Open in ${app} to edit / send` : `Open in ${app}`, "", async () => {
       try { await invoke("open_in_outlook", { id: m.id }); } catch (e) { toast(errText(e), true); }
-    }, "Opens this item in Outlook's own window");
+    }, onExchange() ? "Opens this item in Outlook on the web, in your browser" : "Opens this item in Outlook's own window");
     r.appendChild(tools);
 
     const ins = document.createElement("div");
@@ -314,7 +320,7 @@
     if (blocked) {
       const note = document.createElement("div");
       note.className = "blocked-note";
-      note.textContent = `${blocked} external picture${blocked > 1 ? "s" : ""} not downloaded, to protect your privacy. Open in Outlook to see them.`;
+      note.textContent = `${blocked} external picture${blocked > 1 ? "s" : ""} not downloaded, to protect your privacy. Open in ${onExchange() ? "Outlook on the web" : "Outlook"} to see them.`;
       r.appendChild(note);
     }
     const body = document.createElement("div");
@@ -450,7 +456,7 @@
       b.disabled = true;
       try {
         const res = await invoke("save_reply", { id: m.id, body: ta.value, greetingName: gn ? gn.value : null, replyAll: a === "saveall" });
-        toast(`Saved in Outlook Drafts as ${res.id} — nothing was sent.`);
+        toast(`Saved in Drafts as ${res.id} — nothing was sent.`);
         markReadInUi(m.id);
         if (currentFolder && currentFolder.special === "drafts") loadList(false);
       } catch (e) { toast(errText(e), true); } finally { b.disabled = false; }
@@ -530,7 +536,7 @@
 
   // ------------------------------------------------------------------ chat
   const thread = $("thread"), input = $("input"), send = $("send"), scroller = $("scroller");
-  let conversationId = null, busy = false, llmInfo = null, viewing = null, conversations = [];
+  let conversationId = null, busy = false, llmInfo = null, mailOk = false, viewing = null, conversations = [];
 
   function setContext(m) {
     viewing = m ? { id: m.id, subject: m.subject } : null;
@@ -616,7 +622,7 @@
       conversationId = data.conversation_id;
       await refreshConversations();
       const steps = data.steps || [];
-      if (steps.some((s) => s.ok && /draft/.test(s.tool))) toast("Saved in Outlook Drafts — nothing was sent.");
+      if (steps.some((s) => s.ok && /draft/.test(s.tool))) toast("Saved in Drafts — nothing was sent.");
       // Emails the assistant read or acted on are now marked read in Outlook: refresh counts and the list.
       if (steps.some((s) => s.ok && /draft|read_/.test(s.tool))) {
         loadFolders(false);
@@ -688,9 +694,10 @@
   }
 
   /// A toast with one action button (e.g. Undo).
-  function toastAction(text, label, fn) {
-    toast(text);
+  function toastAction(text, label, fn, bad) {
+    toast(text, bad);
     const t = $("toast");
+    if (bad) { clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 15000); }
     const b = document.createElement("button");
     b.type = "button"; b.textContent = label; b.className = "toast-btn";
     b.addEventListener("click", () => { t.hidden = true; fn().catch((e) => toast(errText(e), true)); });
@@ -741,13 +748,54 @@
     if (state !== "rec") mic.style.removeProperty("--lvl");
   }
 
-  function micError(e) {
-    const n = e && e.name;
-    if (n === "NotAllowedError" || n === "SecurityError")
-      return "The microphone is blocked. In Windows Settings → Privacy & security → Microphone, turn on Microphone access and “Let desktop apps access your microphone”.";
-    if (n === "NotFoundError" || n === "OverconstrainedError") return "No microphone found. Connect one (or a headset) and try again.";
-    if (n === "NotReadableError" || n === "AbortError") return "The microphone can't be used right now; another app may be using it.";
+  // What blocks the microphone (from Windows' privacy switches, see mic_privacy) and how to fix it.
+  const PRIVACY_TEXT = {
+    policy: ["Your organisation's policy blocks apps from using the microphone.", "Ask your IT department to allow it."],
+    device: ["Microphone access is off for this PC.",
+      "An administrator must turn on “Microphone access” in Windows Settings → Privacy & security → Microphone."],
+    user: ["Microphone access is off for your Windows account.",
+      "Turn on “Microphone access” in Windows Settings → Privacy & security → Microphone."],
+    desktop_apps: ["“Let desktop apps access your microphone” is off.",
+      "Inbox Chat is a desktop app: turn that switch on (Windows Settings → Privacy & security → Microphone, near the end of the page). " +
+      "Teams and other Microsoft Store apps have their own switches, which is why they can still work."],
+  };
+
+  function micErrorText(e, privacy) {
+    const n = e && e.name, detail = e && e.message ? ` (${e.message})` : "";
+    if (n === "NotAllowedError" || n === "SecurityError") {
+      const k = privacy && privacy.blocked_by && privacy.blocked_by[0];
+      if (k) return `Windows blocks the microphone: ${PRIVACY_TEXT[k][0]} ${PRIVACY_TEXT[k][1]}`;
+      return `The microphone was refused${detail}. Windows' privacy switches allow it, so security software (an antivirus "microphone protection") ` +
+        "or a policy of your organisation may block it. Ask IT if this continues.";
+    }
+    if (n === "NotFoundError" || n === "OverconstrainedError")
+      return "No microphone found. Connect one (or a headset), check that it is enabled in Windows' sound settings, and try again.";
+    if (n === "NotReadableError" || n === "AbortError")
+      return `Windows could not start the microphone${detail}. Another app may be holding it, or its driver failed: close the other app, or unplug and reconnect the microphone.`;
     return "Could not start the microphone: " + errText(e);
+  }
+
+  /// The microphone chosen in Microphone check, on this PC ("" = Windows' default microphone).
+  const MIC_KEY = "micDevice";
+  function audioConstraints(deviceId) {
+    const a = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    if (deviceId) a.deviceId = { exact: deviceId };
+    return { audio: a };
+  }
+  async function openMic() {
+    const id = store.get(MIC_KEY, "");
+    try { return await navigator.mediaDevices.getUserMedia(audioConstraints(id)); }
+    catch (e) {
+      if (!id || !(e.name === "OverconstrainedError" || e.name === "NotFoundError")) throw e;
+      store.set(MIC_KEY, ""); // that microphone is gone: fall back to Windows' default
+      toast("The microphone chosen in Microphone check is not connected: using Windows' default microphone.");
+      return navigator.mediaDevices.getUserMedia(audioConstraints(""));
+    }
+  }
+  async function micFailed(e) {
+    let privacy = null;
+    if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) privacy = await invoke("mic_privacy").catch(() => null);
+    toastAction(micErrorText(e, privacy), "Microphone check…", async () => openMicCheck(), true);
   }
 
   const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -757,8 +805,8 @@
     if (!navigator.mediaDevices || !window.MediaRecorder) { toast("Voice input isn't available in this window.", true); return; }
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (e) { toast(micError(e), true); return; }
+      stream = await openMic();
+    } catch (e) { micFailed(e); return; }
     if (rec) { stream.getTracks().forEach((t) => t.stop()); return; } // a second click while the microphone was starting
     const type = MediaRecorder.isTypeSupported("audio/webm;codecs=opus") ? "audio/webm;codecs=opus" : "";
     const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
@@ -849,6 +897,114 @@
     return btoa(s);
   }
 
+  // ------------------------------------------------------------------ microphone check (Settings → Voice input)
+  // Windows' privacy switches (read by Rust), the microphone to use (saved on this PC only) and a 5-second sound
+  // test. The test only measures the level: nothing is recorded or sent.
+  const mdlg = $("micdlg");
+  let micTest = null;
+
+  async function showPrivacy() {
+    const ul = $("mic-privacy");
+    let p;
+    try { p = await invoke("mic_privacy"); } catch (e) { ul.replaceChildren(); return null; }
+    const item = (cls, mark, text) => {
+      const li = document.createElement("li");
+      const m = document.createElement("span"); m.className = cls; m.textContent = mark;
+      const t = document.createElement("span"); t.textContent = text;
+      li.append(m, t); return li;
+    };
+    ul.replaceChildren(...(p.blocked_by.length
+      ? p.blocked_by.map((k) => item("bad", "✖", `${PRIVACY_TEXT[k][0]} ${PRIVACY_TEXT[k][1]}`))
+      : [item("ok", "✔", "Windows lets desktop apps such as Inbox Chat use the microphone.")]));
+    return p;
+  }
+
+  async function listMics() {
+    const sel = $("mic-device"), saved = store.get(MIC_KEY, "");
+    let devs = [];
+    try { devs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput"); } catch (_) { /* none */ }
+    const opts = [new Option("Windows' default microphone", "")];
+    let n = 0, unnamed = false;
+    for (const d of devs) {
+      if (!d.deviceId || d.deviceId === "default") {
+        if (d.label) opts[0].text = `Windows' default — ${d.label.replace(/^Default - /, "")}`;
+        if (!d.label) unnamed = true;
+        continue;
+      }
+      n++;
+      if (!d.label) unnamed = true;
+      const name = d.deviceId === "communications"
+        ? `Windows' communications microphone — ${d.label.replace(/^Communications - /, "")}` : (d.label || `Microphone ${n}`);
+      opts.push(new Option(name, d.deviceId));
+    }
+    if (saved && !devs.some((d) => d.deviceId === saved)) opts.push(new Option("The microphone chosen before (not connected now)", saved));
+    sel.replaceChildren(...opts);
+    sel.value = saved;
+    $("mic-device-note").textContent = !devs.length ? "Windows reports no microphone. Connect one (or a headset), then open this window again."
+      : unnamed ? "The names of your microphones appear after the first successful test."
+      : "Teams may use a different microphone from Windows' default: if Teams works, choose the microphone it uses.";
+  }
+
+  function stopMicTest() {
+    if (!micTest) return;
+    clearInterval(micTest.timer);
+    micTest.stream.getTracks().forEach((t) => t.stop());
+    micTest.ctx.close().catch(() => {});
+    micTest = null;
+    $("mic-meter").firstElementChild.style.width = "0";
+    $("mic-test").disabled = false;
+  }
+
+  async function testMic() {
+    stopMicTest();
+    const res = $("mic-result"), bar = $("mic-meter").firstElementChild;
+    res.className = "mic-result"; res.textContent = "Listening for 5 seconds: say something…";
+    $("mic-test").disabled = true;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia(audioConstraints($("mic-device").value)); }
+    catch (e) {
+      $("mic-test").disabled = false;
+      const p = await showPrivacy();
+      res.className = "mic-result bad"; res.textContent = "✖ " + micErrorText(e, p);
+      return;
+    }
+    const ctx = new AudioContext(), an = ctx.createAnalyser();
+    an.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(an);
+    const buf = new Float32Array(an.fftSize), t0 = performance.now();
+    const label = (stream.getAudioTracks()[0] || {}).label || "the microphone";
+    let peak = 0;
+    micTest = { stream, ctx, timer: setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let s = 0;
+      for (const v of buf) s += v * v;
+      const lvl = Math.min(1, Math.sqrt(s / buf.length) * 6);
+      peak = Math.max(peak, lvl);
+      bar.style.width = (lvl * 100).toFixed(0) + "%";
+      if (performance.now() - t0 < 5000) return;
+      stopMicTest();
+      const heard = peak > 0.08;
+      res.className = "mic-result " + (heard ? "ok" : "bad");
+      res.textContent = heard ? `✔ The microphone works: sound came through from “${label}”.`
+        : `✖ No sound came through from “${label}”. Check that it isn't muted (a switch on the headset or a key on the keyboard), or choose another microphone above.`;
+      listMics();
+    }, 80) };
+  }
+
+  async function openMicCheck() {
+    $("mic-result").textContent = "";
+    if (!mdlg.open) mdlg.showModal();
+    await Promise.all([showPrivacy(), listMics()]);
+  }
+  $("v-miccheck").addEventListener("click", openMicCheck);
+  $("mic-test").addEventListener("click", testMic);
+  $("mic-device").addEventListener("change", () => { store.set(MIC_KEY, $("mic-device").value); $("mic-result").textContent = ""; });
+  document.querySelectorAll("[data-settings]").forEach((b) => b.addEventListener("click", () =>
+    invoke("open_windows_settings", { page: b.dataset.settings }).catch((e) => toast(errText(e), true))));
+  $("mic-help").addEventListener("click", () => { stopMicTest(); mdlg.close(); openHelp("troubleshooting.html#microphone"); });
+  for (const id of ["close-mic", "mic-done"]) $(id).addEventListener("click", () => mdlg.close());
+  mdlg.addEventListener("close", stopMicTest);
+
   mic.addEventListener("click", () => (rec ? stopRecording(false) : startRecording()));
   document.addEventListener("keydown", (e) => {
     if (mic.hidden || document.querySelector("dialog[open]")) return;
@@ -910,7 +1066,7 @@
     const p = $("privacy");
     if (!p || !llmInfo) return;
     p.textContent = llmInfo.local
-      ? "Reads Outlook on this PC with your local model. Replies go to Drafts and are never sent."
+      ? `Reads ${onExchange() ? "your Exchange mailbox" : "Outlook on this PC"} with your local model. Replies go to Drafts and are never sent.`
       : `Emails the assistant reads are sent to ${llmInfo.label}. Replies go to Drafts and are never sent.`;
   }
 
@@ -918,9 +1074,13 @@
     try {
       const h = await invoke("health");
       const set = (id, ok, title) => { const el = $(id); el.querySelector(".dot").className = "dot " + (ok ? "ok" : "bad"); el.title = title; };
-      set("st-outlook", h.outlook.ok, h.outlook.ok ? "Connected" : h.outlook.error);
+      mailSource = h.source || "Outlook";
+      $("st-outlook").querySelector(".lbl").textContent = mailSource;
+      set("st-outlook", h.outlook.ok, (h.outlook.ok ? `${mailSource}: connected` : h.outlook.error) + " — click Mailbox to change");
+      mailError = h.outlook.ok ? "" : h.outlook.error;
       const l = h.llm, el = $("st-llm");
-      llmInfo = l;
+      llmInfo = l; mailOk = h.outlook.ok;
+      autofillState();
       set("st-llm", l.ok && l.model_installed, !l.ok ? l.error : (l.model_installed ? `${l.label} · ${l.model}` : `${l.label}: model ${l.model} not offered`));
       el.querySelector(".lbl").textContent = `${l.label} · ${l.model}`;
       el.querySelector(".cloud")?.remove();
@@ -1085,7 +1245,8 @@
     let r;
     try { r = await invoke("import_settings"); } catch (e) { toast(errText(e), true); return false; }
     if (!r) return false; // cancelled
-    const parts = [r.llm && "LLM settings", r.profile && "profile"].filter(Boolean).join(" and ");
+    const parts = [r.llm && "LLM settings", r.profile && "profile", r.account && "Exchange mailbox settings"].filter(Boolean)
+      .join(", ").replace(/, ([^,]*)$/, " and $1");
     const keys = r.api_keys ? ` (${r.api_keys} API key${r.api_keys > 1 ? "s" : ""})` : "";
     toast(`Imported ${parts}${keys}.${(r.notes || []).length ? " " + r.notes.join(" ") : ""}`);
     try { profileCache = await invoke("get_profile"); } catch (_) { /* ignore */ }
@@ -1133,11 +1294,25 @@
     pv.style.opacity = $("ps-enabled").checked ? 1 : 0.45;
   }
   ["ps-single", "ps-signoff", "ps-font", "ps-size", "ps-rtl", "ps-enabled"].forEach((id) => $(id).addEventListener("input", stylePreview));
+  $("ps-font").addEventListener("change", stylePreview);
+
+  /// The Font list: the fonts installed on this PC, A→Z. A saved font that isn't installed here (e.g. from an
+  /// imported settings file) stays selectable, marked as such.
+  let fontList = null;
+  async function fillFonts(current) {
+    if (!fontList) { try { fontList = await invoke("system_fonts"); } catch (_) { fontList = []; } }
+    const sel = $("ps-font"), cur = (current || "").trim();
+    const installed = fontList.find((n) => n.toLowerCase() === cur.toLowerCase());
+    const opts = fontList.map((n) => new Option(n, n));
+    if (cur && !installed) opts.unshift(new Option(`${cur} (not installed on this PC)`, cur));
+    sel.replaceChildren(...opts);
+    sel.value = installed || cur;
+  }
 
   function fillProfile(pub) {
     const p = pub.profile;
     setLines("pf-names", p.my_names);
-    $("pf-detected").textContent = pub.detected_name ? `Outlook says you are ${pub.detected_name}${pub.detected_email ? " <" + pub.detected_email + ">" : ""} — always included.` : "Outlook not connected: your own name could not be detected yet.";
+    $("pf-detected").textContent = pub.detected_name ? `Your mailbox says you are ${pub.detected_name}${pub.detected_email ? " <" + pub.detected_email + ">" : ""} — always included.` : "Mailbox not connected: your own name could not be detected yet.";
     setLines("pf-mentions", p.my_mentions);
     $("pf-title").value = p.job_title || ""; $("pf-dept").value = p.dept_name || "";
     setLines("pf-keywords", p.dept_keywords); setLines("pf-dls", p.dept_addresses);
@@ -1146,11 +1321,56 @@
     const s = p.style;
     $("ps-enabled").checked = s.enabled; $("ps-single").value = s.greeting_single; $("ps-multi").value = s.greeting_multi;
     $("ps-special").value = (s.special || []).map((x) => `${x.matches} = ${x.greeting}`).join("\n");
-    $("ps-signoff").value = s.signoff; $("ps-font").value = s.font_family; $("ps-size").value = s.font_size_pt; $("ps-rtl").checked = s.rtl;
+    $("ps-signoff").value = s.signoff; $("ps-size").value = s.font_size_pt; $("ps-rtl").checked = s.rtl;
+    $("ps-instructions").value = s.instructions || "";
     $("pl-enabled").checked = p.learning.enabled; $("pl-auto").checked = p.learning.auto_suggest; $("pl-days").value = p.learning.days_back;
     $("pf-markread").checked = p.mark_read !== false;
+    $("pf-autofill-msg").textContent = AUTOFILL_HELP;
+    $("pf-autofill-msg").classList.remove("warn-text");
+    document.querySelectorAll("#p-about .filled").forEach((el) => el.classList.remove("filled"));
+    autofillState();
     stylePreview();
+    fillFonts(s.font_family).then(stylePreview);
   }
+
+  // "Fill in from my emails": the LLM suggests the About me & department fields from recent emails.
+  const AUTOFILL_HELP = "The assistant reads your recent emails and suggests the fields below. Nothing is saved until you press Save.";
+  let autofillBusy = false;
+  function autofillState() {
+    const b = $("pf-autofill");
+    const llmOk = !!(llmInfo && llmInfo.ok && llmInfo.model_installed);
+    b.disabled = autofillBusy || !llmOk || !mailOk;
+    b.title = autofillBusy ? "Working…" : !llmOk ? "Connect an LLM first (LLM settings): the button works only when one is connected."
+      : !mailOk ? "The mailbox is not connected." : "Suggest these fields from your recent emails";
+  }
+  $("pf-autofill").addEventListener("click", async () => {
+    if (llmInfo && !llmInfo.local && !confirm(`To fill in these fields, parts of about 40 recent emails (senders, recipients, subjects and the start of each body) are sent to ${llmInfo.label}. Continue?`)) return;
+    autofillBusy = true; autofillState();
+    const msg = $("pf-autofill-msg");
+    msg.classList.remove("warn-text");
+    msg.textContent = "Reading your recent emails… this can take a minute.";
+    try {
+      const r = await invoke("profile_autofill");
+      const f = r.fields, changed = [];
+      const setText = (id, v) => { if (v && $(id).value.trim() !== v) { $(id).value = v; changed.push(id); } };
+      const addLines = (id, arr) => {
+        const have = lines(id), low = have.map((x) => x.toLowerCase());
+        const add = (arr || []).filter((x) => !low.includes(x.toLowerCase()));
+        if (add.length) { setLines(id, have.concat(add)); changed.push(id); }
+      };
+      addLines("pf-names", f.my_names); addLines("pf-mentions", f.my_mentions);
+      setText("pf-title", f.job_title); setText("pf-dept", f.dept_name);
+      addLines("pf-keywords", f.dept_keywords); addLines("pf-dls", f.dept_addresses);
+      setText("pf-bg", f.background);
+      document.querySelectorAll("#p-about .filled").forEach((el) => el.classList.remove("filled"));
+      changed.forEach((id) => $(id).classList.add("filled"));
+      msg.textContent = changed.length
+        ? `Suggested from ${r.emails} emails by ${r.provider} · ${r.model}. The highlighted fields changed: check them, then press Save (Cancel keeps your profile as it was).`
+        : `Read ${r.emails} emails: nothing new to suggest.`;
+    } catch (e) {
+      msg.textContent = errText(e); msg.classList.add("warn-text");
+    } finally { autofillBusy = false; autofillState(); }
+  });
 
   function collectProfile() {
     const base = profileCache.profile;
@@ -1163,7 +1383,8 @@
       style: {
         enabled: $("ps-enabled").checked, greeting_single: $("ps-single").value.trim(), greeting_multi: $("ps-multi").value.trim(),
         special: lines("ps-special").map((l) => { const i = l.indexOf("="); return i < 0 ? null : { matches: l.slice(0, i).trim(), greeting: l.slice(i + 1).trim() }; }).filter(Boolean),
-        signoff: $("ps-signoff").value.trim(), font_family: $("ps-font").value.trim(), font_size_pt: Number($("ps-size").value || 14), rtl: $("ps-rtl").checked,
+        signoff: $("ps-signoff").value.trim(), font_family: ($("ps-font").value || base.style.font_family).trim(), font_size_pt: Number($("ps-size").value || 14), rtl: $("ps-rtl").checked,
+        instructions: $("ps-instructions").value.trim(),
       },
       learning: { ...base.learning, enabled: $("pl-enabled").checked, auto_suggest: $("pl-auto").checked, days_back: Number($("pl-days").value || 365) },
       mark_read: $("pf-markread").checked,
@@ -1213,10 +1434,160 @@
   const welcomeDone = () => { invoke("welcome_done").catch(() => {}); wdlg.close(); };
   $("welcome-later").addEventListener("click", welcomeDone);
   $("welcome-setup").addEventListener("click", () => { welcomeDone(); openSettings(); });
+  $("welcome-exchange").addEventListener("click", () => { welcomeDone(); openMailbox("exchange"); });
   $("welcome-import").addEventListener("click", async () => {
     if (await importSettings()) wdlg.close();
   });
   wdlg.addEventListener("cancel", () => invoke("welcome_done").catch(() => {}));
+
+  // ------------------------------------------------------------------ mailbox: classic Outlook or Exchange (EWS)
+  const mbdlg = $("mailboxdlg");
+  const PORTS = { tls: 443, tls_trusted: 443, none: 80 };
+  let mbInfo = null, mbBusy = false, mailError = "";
+  const mbSource = () => (document.querySelector('input[name="mb-source"]:checked') || {}).value || "outlook";
+  const mbForm = () => ({
+    email: $("mb-email").value.trim(), username: $("mb-user").value.trim(), server: $("mb-server").value.trim(),
+    port: Number($("mb-port").value) || PORTS[$("mb-security").value], security: $("mb-security").value, auth: $("mb-auth").value,
+  });
+  /// The EWS address the backend will use (as Account::endpoint builds it).
+  function mbUrl(f) {
+    const rest = f.server.replace(/^https?:\/\//i, "");
+    if (!rest) return "";
+    const i = rest.search(/[/?#]/);
+    const hostport = i < 0 ? rest : rest.slice(0, i);
+    let path = i < 0 ? "" : rest.slice(i).split(/[?#]/)[0];
+    if (!path || path === "/") path = "/EWS/Exchange.asmx";
+    const m = hostport.match(/^(.*):(\d+)$/), host = (m ? m[1] : hostport).toLowerCase(), port = m ? Number(m[2]) : f.port;
+    const secure = f.security !== "none", dflt = secure ? 443 : 80;
+    return `${secure ? "https" : "http"}://${host}${port === dflt ? "" : ":" + port}${path}`;
+  }
+  const fingerprint = (hex) => (hex || "").toUpperCase().match(/.{1,2}/g)?.join(":") || "";
+  function mbResult(text, kind) {
+    const r = $("mb-result");
+    r.textContent = text || "";
+    r.className = "test-result" + (kind ? " " + kind : "");
+  }
+  function mbView() {
+    const a = mbInfo.account, ex = mbSource() === "exchange", f = mbForm();
+    $("mb-outlook").hidden = ex; $("mb-exchange").hidden = !ex;
+    const pw = f.auth === "password";
+    $("mb-row-user").hidden = !pw; $("mb-row-password").hidden = !pw;
+    const sameLogin = a.server.trim() === f.server && a.port === f.port && (a.username || a.email) === (f.username || f.email);
+    const saved = a.has_password && sameLogin;
+    $("mb-password").placeholder = saved ? "•••••••• (saved)" : "";
+    $("mb-password-help").textContent = saved ? "Leave blank to use the saved password. It is stored encrypted for your Windows account only."
+      : "Saved encrypted for your Windows account only, never in settings files.";
+    const pinned = a.pinned_sha256 && a.server.trim() === f.server && a.port === f.port;
+    $("mb-security-help").textContent = f.security === "tls_trusted"
+      ? (pinned ? `Trusted certificate, SHA-256 ${fingerprint(a.pinned_sha256)}` : "Sign in to see the server's certificate and decide whether to trust it.")
+      : f.security === "none" ? "Mail travels unencrypted on the network. The app never sends a password in plain text." : "";
+    $("mb-url").textContent = ex && f.server ? `EWS address: ${mbUrl(f)}` : "";
+    const outlookActive = mbInfo.active === "Outlook";
+    $("mb-forget-row").hidden = ex || !a.has_password;
+    $("mb-apply").textContent = ex ? "Sign in" : (outlookActive ? "Done" : "Use Outlook");
+    $("mb-apply").disabled = mbBusy || mbInfo.demo;
+  }
+  function mbActive() {
+    const a = mbInfo.account, el = $("mb-active");
+    if (mbInfo.demo) { el.textContent = "Demo mode: the sample mailbox is in use. Start the app without --demo to connect a mailbox."; return; }
+    const who = mbInfo.active === "Exchange" && (a.display_name || a.email) ? ` — ${a.display_name || a.email}` : "";
+    el.innerHTML = `<span class="dot ${mailError ? "bad" : "ok"}"></span>In use now: <strong>${esc(mbInfo.active)}</strong>${esc(who)}`
+      + (mailError ? ` · <span class="bad-text">${esc(mailError)}</span>` : "");
+  }
+  async function openMailbox(source) {
+    try { mbInfo = await invoke("get_mailbox"); } catch (e) { toast(errText(e), true); return; }
+    const a = mbInfo.account;
+    const src = source || (mbInfo.active === "Exchange" || a.source === "exchange" ? "exchange" : "outlook");
+    document.querySelector(`input[name="mb-source"][value="${src}"]`).checked = true;
+    $("mb-email").value = a.email; $("mb-user").value = a.username; $("mb-server").value = a.server;
+    $("mb-security").value = a.security; $("mb-port").value = a.port; $("mb-auth").value = a.auth;
+    $("mb-password").value = ""; $("mb-forget").checked = false;
+    $("mb-cert").hidden = true; mbResult("");
+    mbActive(); mbView();
+    if (!mbdlg.open) mbdlg.showModal();
+    if (src === "exchange") (a.email ? (a.server ? $("mb-password") : $("mb-server")) : $("mb-email")).focus();
+  }
+  /// The mail source changed: start again from the new mailbox's folders.
+  function afterSwitch() {
+    folderData = []; currentFolder = null; selectedId = null; current = null; ++readToken; ++listToken;
+    $("message-list").replaceChildren(); $("list-title").textContent = "";
+    $("reader").innerHTML = '<div class="placeholder">Select an email to read it.</div>';
+    setContext(null);
+    loadFolders(true); health();
+  }
+  function showCert(c) {
+    $("mb-cert-problem").textContent = c.problem || "it is not trusted";
+    $("mb-cert-host").textContent = c.host || "";
+    $("mb-cert-subject").textContent = c.subject || "—";
+    $("mb-cert-issuer").textContent = c.issuer || "—";
+    $("mb-cert-dates").textContent = [c.not_before, c.not_after].filter(Boolean).join(" → ") || "—";
+    $("mb-cert-sha").textContent = fingerprint(c.sha256);
+    $("mb-cert").dataset.sha = c.sha256 || "";
+    $("mb-cert-yes").disabled = !c.sha256;
+    $("mb-cert").hidden = false;
+    mbResult("");
+    $("mb-cert").scrollIntoView({ block: "nearest" });
+  }
+  /// One sign-in attempt, only when the user asks: a refused password is never tried again by itself.
+  async function mbConnect(trust) {
+    if (mbBusy) return;
+    mbBusy = true; mbView(); $("mb-cert").hidden = true;
+    mbResult("Signing in…", "busy");
+    try {
+      const args = { account: mbForm() };
+      const pw = $("mb-password").value;
+      if (pw && mbForm().auth === "password") args.password = pw;
+      if (trust) args.trust = trust;
+      const r = await invoke("mailbox_connect", args);
+      if (r.ok) {
+        $("mb-password").value = "";
+        mbdlg.close();
+        toast(`Connected to Exchange as ${r.display_name ? `${r.display_name} <${r.email}>` : r.email}.`);
+        afterSwitch();
+      } else if (r.certificate) {
+        showCert(r.certificate);
+      } else {
+        mbResult(r.error, "bad");
+        if (r.auth) {
+          $("mb-password").value = "";
+          if (r.password_forgotten) mbInfo.account.has_password = false;
+        }
+      }
+    } catch (e) { mbResult(errText(e), "bad"); }
+    finally { mbBusy = false; mbView(); }
+  }
+  $("open-mailbox").addEventListener("click", () => openMailbox());
+  $("st-outlook").addEventListener("click", () => openMailbox());
+  $("close-mailbox").addEventListener("click", () => mbdlg.close());
+  $("mb-cancel").addEventListener("click", () => mbdlg.close());
+  $("mb-help").addEventListener("click", () => { mbdlg.close(); openHelp("config.html#mailbox"); });
+  document.querySelectorAll('input[name="mb-source"]').forEach((r) => r.addEventListener("change", () => { mbResult(""); mbView(); }));
+  ["mb-email", "mb-user", "mb-server", "mb-port", "mb-auth"].forEach((id) => $(id).addEventListener("input", mbView));
+  $("mb-server").addEventListener("change", () => {
+    // A pasted address chooses the security: http:// → not encrypted, https:// → HTTPS.
+    const v = $("mb-server").value.trim(), sec = $("mb-security");
+    if (/^http:\/\//i.test(v) && sec.value !== "none") { sec.value = "none"; sec.dispatchEvent(new Event("change")); }
+    if (/^https:\/\//i.test(v) && sec.value === "none") { sec.value = "tls"; sec.dispatchEvent(new Event("change")); }
+  });
+  $("mb-security").addEventListener("change", (e) => {
+    const port = $("mb-port"), old = Number(port.value);
+    if (!old || old === 443 || old === 80) port.value = PORTS[e.target.value];
+    mbView();
+  });
+  $("mb-cert-no").addEventListener("click", () => { $("mb-cert").hidden = true; mbResult("Not connected: the certificate was not trusted.", "bad"); });
+  $("mb-cert-yes").addEventListener("click", () => mbConnect($("mb-cert").dataset.sha));
+  $("mailbox-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (mbSource() === "exchange") return mbConnect();
+    if (mbInfo.active === "Outlook" && !$("mb-forget").checked) { mbdlg.close(); return; }
+    try {
+      await invoke("mailbox_use_outlook", { forgetPassword: $("mb-forget").checked });
+      const switched = mbInfo.active !== "Outlook";
+      mbdlg.close();
+      toast(switched ? "Using classic Outlook on this PC." : "The saved Exchange password was deleted.");
+      if (switched) afterSwitch();
+    } catch (err) { mbResult(errText(err), "bad"); }
+  });
 
   // ------------------------------------------------------------------ help (ui/help/*.html English, ui/help/ar/*.html Arabic)
   const hdlg = $("help");

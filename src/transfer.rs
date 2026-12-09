@@ -1,7 +1,9 @@
-//! Settings files: the LLM settings and the profile (department, writing style, learning options) as
-//! one JSON file, to move them to another PC or hand a starting setup to a colleague. API keys are left
-//! out unless the user asks for them — they are then in plain text in the file.
+//! Settings files: the LLM settings, the profile (department, writing style, learning options) and the
+//! Exchange mailbox settings as one JSON file, to move them to another PC or hand a starting setup to a
+//! colleague. API keys are left out unless the user asks for them — they are then in plain text in the file.
+//! The Exchange password, the trusted certificate and the display name never go into a file.
 
+use crate::account::Account;
 use crate::context::UserContext;
 use crate::profile::Profile;
 use crate::settings::{provider_info, Settings, VOICE_ENGINES};
@@ -16,7 +18,8 @@ pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 pub fn export(settings: &Settings, ctx: &UserContext, include_keys: bool) -> Value {
     let llm = settings.export(include_keys);
     let keys = llm["providers"].as_object().map(|p| p.values().filter(|v| v.get("api_key").is_some()).count()).unwrap_or(0);
-    json!({
+    let account = Account::load(&ctx.store);
+    let mut out = json!({
         "format": FORMAT,
         "version": VERSION,
         "app_version": env!("CARGO_PKG_VERSION"),
@@ -24,7 +27,11 @@ pub fn export(settings: &Settings, ctx: &UserContext, include_keys: bool) -> Val
         "includes_api_keys": keys > 0,
         "llm": llm,
         "profile": ctx.profile(),
-    })
+    });
+    if !account.server.trim().is_empty() {
+        out["account"] = account.file_section();
+    }
+    out
 }
 
 /// Apply a settings file. Everything is checked before anything is saved, so a bad file changes
@@ -35,14 +42,15 @@ pub fn import(settings: &Settings, ctx: &UserContext, data: &Value) -> Result<Va
     match obj.get("format").and_then(Value::as_str) {
         Some(FORMAT) => {}
         Some(other) => return Err(format!("This is not an Inbox Chat settings file (format '{other}').")),
-        None if obj.contains_key("llm") || obj.contains_key("profile") => {}
+        None if obj.contains_key("llm") || obj.contains_key("profile") || obj.contains_key("account") => {}
         None => return Err("This is not an Inbox Chat settings file.".into()),
     }
     if obj.get("version").and_then(Value::as_u64).is_some_and(|v| v > VERSION) {
         return Err("This file was made by a newer version of Inbox Chat. Update the app, then import it.".into());
     }
     let (llm, profile) = (obj.get("llm").filter(|v| !v.is_null()), obj.get("profile").filter(|v| !v.is_null()));
-    if llm.is_none() && profile.is_none() {
+    let account = obj.get("account").filter(|v| !v.is_null());
+    if llm.is_none() && profile.is_none() && account.is_none() {
         return Err("The file has no settings in it.".into());
     }
 
@@ -83,6 +91,11 @@ pub fn import(settings: &Settings, ctx: &UserContext, data: &Value) -> Result<Va
         }
         None => None,
     };
+    // Exchange mailbox settings: checked like the rest; they don't switch the mail source (signing in does).
+    let account = match account {
+        Some(a) => Some(Account::load(&ctx.store).with_file_section(a).map_err(|e| format!("Mailbox: {e}"))?),
+        None => None,
+    };
 
     let keys = llm_patch.as_ref().and_then(|v| v["providers"].as_object())
         .map(|p| p.values().filter(|x| x["api_key"].as_str().is_some_and(|k| !k.trim().is_empty())).count()).unwrap_or(0);
@@ -93,7 +106,14 @@ pub fn import(settings: &Settings, ctx: &UserContext, data: &Value) -> Result<Va
     if let Some(p) = profile {
         ctx.save(p)?;
     }
-    Ok(json!({"llm": llm_patch.is_some(), "profile": had_profile, "api_keys": keys, "notes": notes}))
+    let had_account = account.is_some();
+    if let Some(a) = account {
+        a.save(&ctx.store)?;
+        if !a.is_exchange() {
+            notes.push("Exchange mailbox settings imported: to use them, sign in under Mailbox.".into());
+        }
+    }
+    Ok(json!({"llm": llm_patch.is_some(), "profile": had_profile, "account": had_account, "api_keys": keys, "notes": notes}))
 }
 
 #[cfg(test)]
@@ -121,11 +141,13 @@ mod tests {
         assert_eq!(file["includes_api_keys"], false);
         assert!(!file.to_string().contains("sk-ant-secret"), "no keys unless asked for");
         assert_eq!(file["profile"]["style"]["signoff"], "مع تحياتي\n-عادل");
+        assert!(file["profile"]["style"]["instructions"].as_str().unwrap().contains("المبني للمجهول"), "additional instructions travel too");
 
         let (s2, c2) = install();
         assert!(s2.never_saved() && c2.never_saved());
         let r = import(&s2, &c2, &file).unwrap();
-        assert_eq!(r, json!({"llm": true, "profile": true, "api_keys": 0, "notes": []}));
+        assert_eq!(r, json!({"llm": true, "profile": true, "account": false, "api_keys": 0, "notes": []}));
+        assert!(file.get("account").is_none(), "no Exchange server set up: no account section");
         assert_eq!(s2.get().provider, "anthropic");
         assert_eq!(s2.get().providers["ollama"].url, "http://gpu-box:11434");
         assert_eq!(s2.get().providers["anthropic"].api_key, "", "the key has to be entered again");
@@ -138,6 +160,31 @@ mod tests {
         let (s3, c3) = install();
         assert_eq!(import(&s3, &c3, &with_keys).unwrap()["api_keys"], 1);
         assert_eq!(s3.get().providers["anthropic"].api_key, "sk-ant-secret-1");
+    }
+
+    #[test]
+    fn exchange_settings_travel_without_the_password() {
+        let (settings, ctx) = install();
+        let acc = Account { source: "exchange".into(), email: "jdoe@example.com".into(), username: r"EXAMPLE\jdoe".into(),
+                            server: "mail.example.com".into(), security: "tls_trusted".into(), pinned_sha256: "ab".repeat(32),
+                            display_name: "Jane Doe".into(), ..Default::default() };
+        acc.save(&ctx.store).unwrap();
+        crate::account::save_password(&ctx.store, "correct horse").unwrap();
+        let file = export(&settings, &ctx, true);
+        let text = file.to_string();
+        assert!(!text.contains("correct horse") && !text.contains(&"ab".repeat(32)) && !text.contains("Jane Doe"), "{text}");
+        assert_eq!(file["account"]["server"], "mail.example.com");
+
+        let (s2, c2) = install();
+        let r = import(&s2, &c2, &json!({"format": FORMAT, "account": file["account"].clone()})).unwrap();
+        assert_eq!((r["account"].as_bool(), r["llm"].as_bool()), (Some(true), Some(false)));
+        assert!(r["notes"][0].as_str().unwrap().contains("sign in"));
+        let got = Account::load(&c2.store);
+        assert_eq!((got.server.as_str(), got.username.as_str(), got.source.as_str()), ("mail.example.com", r"EXAMPLE\jdoe", "outlook"));
+        assert!(got.pinned_sha256.is_empty() && crate::account::load_password(&c2.store).is_none());
+        // A bad account section changes nothing, not even the valid profile next to it.
+        assert!(import(&s2, &c2, &json!({"format": FORMAT, "profile": {"language": "German"}, "account": {"port": 0}})).is_err());
+        assert_ne!(c2.profile().language, "German");
     }
 
     #[test]

@@ -37,6 +37,11 @@ const MAX_STEPS_REPLY: &str =
 
 static THINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<think>.*?</think>").unwrap());
 
+/// A model's answer without its `<think>…</think>` part.
+pub fn strip_think(s: &str) -> String {
+    THINK.replace_all(s, "").trim().to_string()
+}
+
 /// The ✨ panel's task; `lang` is the profile's language, or empty for the email's own language.
 fn insights_task(lang: &str) -> String {
     let lang = if lang.trim().is_empty() { "the language of the email".to_string() } else { lang.trim().to_string() };
@@ -681,6 +686,7 @@ mod tests {
         assert!(sys.contains("الخدمات المتميزة") && sys.contains("Past replies by the user") && sys.contains("مع تحياتي"),
                 "profile, learned examples and style in the prompt");
         assert!(sys.contains("2–4 sentences in Arabic") && sys.contains("Write drafts in Arabic"), "the profile's language");
+        assert!(sys.contains("writing instructions") && sys.contains("صيغة المبني للمجهول"), "the user's additional instructions");
         assert!(seen[0].body["messages"][1]["content"].as_str().unwrap().contains("نرغب في عقد اجتماع"));
 
         let again = agent.insights(&khalid, false).unwrap();

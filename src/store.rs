@@ -285,6 +285,12 @@ impl Store {
         self.db().execute_batch("DELETE FROM reply_examples; DELETE FROM sent_seen; DELETE FROM insights;")
     }
 
+    /// Forget everything keyed by the old mailbox's item ids (the mail source changed: Outlook EntryIDs and EWS
+    /// item ids differ, so the same email would be learned twice). Learning rebuilds it from the new source.
+    pub fn forget_mailbox_items(&self) -> DbResult<()> {
+        self.db().execute_batch("DELETE FROM reply_examples; DELETE FROM sent_seen; DELETE FROM insights;                                  DELETE FROM contacts; DELETE FROM contact_seen; DELETE FROM followups;")
+    }
+
     // -- cached reading-pane insights (summary, actions, suggested reply) as JSON ---------------
     pub fn insight(&self, entry_id: &str) -> DbResult<Option<String>> {
         self.db().query_row("SELECT data FROM insights WHERE entry_id = ?1", [entry_id], |r| r.get(0)).optional()

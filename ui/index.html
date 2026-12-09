@@ -11,9 +11,10 @@
   <div class="brand"><span class="logo" aria-hidden="true"></span>Inbox Chat</div>
   <div class="notice">Read-only mail · writes go to <strong>Drafts</strong> · never sends</div>
   <div class="status">
-    <span id="st-outlook"><span class="dot"></span>Outlook</span>
+    <span id="st-outlook"><span class="dot"></span><span class="lbl">Outlook</span></span>
     <span id="st-llm"><span class="dot"></span><span class="lbl">LLM</span></span>
   </div>
+  <button class="ghost" id="open-mailbox" type="button" title="Where your mail comes from: classic Outlook on this PC or your Exchange server">Mailbox</button>
   <button class="ghost" id="open-profile" type="button" title="Your department, writing style and learning">Profile</button>
   <button class="ghost" id="open-settings" type="button" title="Choose the LLM provider and model">Settings</button>
   <button class="ghost" id="open-help" type="button" title="User guide, configuration and where your data is kept (F1)">Help</button>
@@ -110,6 +111,10 @@
     </div>
     <div class="panel-body">
       <section class="tabpane" id="p-about">
+        <div class="autofill">
+          <button class="ghost" type="button" id="pf-autofill" disabled>✨ Fill in from my emails</button>
+          <span class="help" id="pf-autofill-msg">The assistant reads your recent emails and suggests the fields below. Nothing is saved until you press Save.</span>
+        </div>
         <div class="row"><label for="pf-names">How you appear in To/CC</label>
           <div class="ctl"><textarea id="pf-names" rows="2" dir="auto" placeholder="One per line"></textarea></div>
           <div class="help" id="pf-detected"></div></div>
@@ -132,6 +137,10 @@
           <div class="ctl"><input type="text" id="pf-lang" dir="auto" placeholder="Same as the email" list="lang-list"></div>
           <datalist id="lang-list"><option value="Arabic"><option value="English"><option value="French"></datalist>
           <div class="help">For summaries, suggested replies and drafts. Leave empty to answer in each email's own language.</div></div>
+        <div class="row"><label for="ps-instructions">Additional instructions</label>
+          <div class="ctl col"><textarea id="ps-instructions" rows="4" dir="auto" maxlength="4000"
+            placeholder="e.g. Don't use the passive voice (المبني للمجهول) in Arabic; write «تم» or «يتم» + the verbal noun instead."></textarea></div>
+          <div class="help">Rules the assistant must follow whenever it writes for you: drafts, replies and suggested replies. They apply even when the style below is off.</div></div>
         <label class="check"><input type="checkbox" id="ps-enabled"> Apply my style to every draft (greeting, sign-off, font, direction)</label>
         <div class="row"><label for="ps-single">Greeting, one recipient</label><div class="ctl"><input type="text" id="ps-single" dir="auto"></div>
           <div class="help">{name} is replaced by how you address the person, e.g. “Dear {name},”. In Arabic «ل{name}» joins correctly (للأستاذ…).</div></div>
@@ -141,12 +150,12 @@
           <div class="help">One per line: <code>names|other spelling = greeting</code>. Used when that person is the only recipient.</div></div>
         <div class="row"><label for="ps-signoff">Sign-off</label><div class="ctl"><textarea id="ps-signoff" rows="2" dir="auto"></textarea></div></div>
         <div class="row"><label for="ps-font">Font</label>
-          <div class="ctl"><input type="text" id="ps-font" dir="ltr"><input type="number" id="ps-size" min="8" max="36" step="1" class="narrow"> pt</div></div>
+          <div class="ctl"><select id="ps-font" dir="ltr"></select><input type="number" id="ps-size" min="8" max="36" step="1" class="narrow"> pt</div></div>
         <label class="check"><input type="checkbox" id="ps-rtl"> Right-to-left</label>
         <div class="style-preview" id="ps-preview"></div>
       </section>
       <section class="tabpane" id="p-learn" hidden>
-        <label class="check"><input type="checkbox" id="pf-markread"> Mark emails as read in Outlook when I open them or the assistant processes them</label>
+        <label class="check"><input type="checkbox" id="pf-markread"> Mark emails as read in my mailbox when I open them or the assistant processes them</label>
         <label class="check"><input type="checkbox" id="pl-enabled"> Learn from my sent replies (stored only on this PC)</label>
         <label class="check"><input type="checkbox" id="pl-auto"> Show the summary &amp; suggested reply automatically when I open an email</label>
         <div class="row"><label for="pl-days">Look back</label><div class="ctl"><input type="number" id="pl-days" min="7" max="3650" class="narrow"> days</div></div>
@@ -255,6 +264,11 @@
             <option value="auto">Arabic, English or both mixed</option><option value="ar">Mostly Arabic</option><option value="en">Mostly English</option>
           </select></div>
         </div>
+        <div class="row">
+          <label for="v-miccheck">Microphone</label>
+          <div class="ctl"><button class="ghost" type="button" id="v-miccheck">Check the microphone…</button></div>
+          <div class="help" id="v-mic-note">Choose the microphone, check Windows' privacy switches and test the sound.</div>
+        </div>
         <label class="check"><input type="checkbox" id="v-auto"> Send the message as soon as I stop speaking (otherwise it waits in the box for me to check and press Enter)</label>
         <label class="check"><input type="checkbox" id="v-hints"> Spell names right: send my frequent correspondents' names and my department keywords with each recording</label>
         <p class="help block">Each recording goes to Google Gemini to be turned into text, with the Gemini API key, whichever
@@ -281,6 +295,103 @@
   </form>
 </dialog>
 
+<dialog id="mailboxdlg">
+  <form id="mailbox-form" method="dialog" autocomplete="off">
+    <div class="panel-head">
+      <h2>Mailbox · <span dir="rtl">صندوق البريد</span></h2>
+      <button class="x" type="button" id="close-mailbox" aria-label="Close">×</button>
+    </div>
+    <div class="panel-body">
+      <div class="seg two" id="mb-source" role="radiogroup" aria-label="Where your mail comes from">
+        <label><input type="radio" name="mb-source" value="outlook"> Classic Outlook<small>on this PC</small></label>
+        <label><input type="radio" name="mb-source" value="exchange"> Exchange server<small>directly, without Outlook (EWS)</small></label>
+      </div>
+      <p class="mb-active" id="mb-active" role="status"></p>
+
+      <div id="mb-outlook">
+        <p class="help-text">The app reads the mailbox of <strong>classic Outlook</strong> on this PC and starts it when needed.
+          Use this when Outlook is installed and set up here.</p>
+        <label class="check" id="mb-forget-row"><input type="checkbox" id="mb-forget"> Also delete the saved Exchange password</label>
+      </div>
+
+      <div id="mb-exchange">
+        <p class="help-text">Connects straight to your organisation's <strong>on-premises Exchange server</strong> over
+          Exchange Web Services: Outlook is not needed. Drafts are saved in your mailbox's Drafts folder; nothing is sent.
+          (Exchange Online / Microsoft 365 is not supported.)</p>
+        <fieldset>
+          <legend>Account</legend>
+          <div class="row">
+            <label for="mb-email">Email address</label>
+            <div class="ctl"><input type="text" id="mb-email" dir="ltr" spellcheck="false" placeholder="name@example.com"></div>
+          </div>
+          <div class="row">
+            <label for="mb-auth">Sign in with</label>
+            <div class="ctl"><select id="mb-auth">
+              <option value="password">User name and password</option>
+              <option value="windows">My Windows sign-in (this PC's work account)</option>
+            </select></div>
+          </div>
+          <div class="row" id="mb-row-user">
+            <label for="mb-user">User name</label>
+            <div class="ctl"><input type="text" id="mb-user" dir="ltr" spellcheck="false" placeholder="DOMAIN\name, or blank to use the email address"></div>
+          </div>
+          <div class="row" id="mb-row-password">
+            <label for="mb-password">Password</label>
+            <div class="ctl"><input type="password" id="mb-password" dir="ltr" autocomplete="new-password" spellcheck="false"></div>
+            <div class="help" id="mb-password-help"></div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Server</legend>
+          <div class="row">
+            <label for="mb-server">Exchange server</label>
+            <div class="ctl"><input type="text" id="mb-server" dir="ltr" spellcheck="false" placeholder="mail.example.com"></div>
+            <div class="help">The server name your IT department gives for Outlook on the web or EWS (a full EWS address works too).</div>
+          </div>
+          <div class="row">
+            <label for="mb-security">Security</label>
+            <div class="ctl"><select id="mb-security">
+              <option value="tls">HTTPS, checked by Windows</option>
+              <option value="tls_trusted">HTTPS, a certificate I trusted</option>
+              <option value="none">HTTP, not encrypted</option>
+            </select>
+            <input type="number" id="mb-port" min="1" max="65535" title="Port" aria-label="Port"></div>
+            <div class="help" id="mb-security-help"></div>
+          </div>
+          <div class="row">
+            <span></span>
+            <div class="help mb-url" id="mb-url" dir="ltr"></div>
+          </div>
+        </fieldset>
+
+        <div class="warn mb-cert" id="mb-cert" hidden>
+          <p><strong>The server's certificate is not trusted:</strong> <span id="mb-cert-problem"></span>.</p>
+          <dl>
+            <dt>Server</dt><dd id="mb-cert-host" dir="ltr"></dd>
+            <dt>Issued to</dt><dd id="mb-cert-subject" dir="ltr"></dd>
+            <dt>Issued by</dt><dd id="mb-cert-issuer" dir="ltr"></dd>
+            <dt>Valid</dt><dd id="mb-cert-dates" dir="ltr"></dd>
+            <dt>SHA-256 fingerprint</dt><dd><code id="mb-cert-sha" dir="ltr"></code></dd>
+          </dl>
+          <p>Trust it only if your IT department confirms this fingerprint. The app will then accept this one certificate
+            for this server and refuse any other.</p>
+          <div class="mb-cert-buttons">
+            <button class="ghost" type="button" id="mb-cert-no">Don't trust</button>
+            <button class="primary" type="button" id="mb-cert-yes">Trust this certificate and sign in</button>
+          </div>
+        </div>
+      </div>
+      <p class="test-result" id="mb-result" role="status"></p>
+    </div>
+    <div class="panel-foot">
+      <span class="file"></span>
+      <button class="ghost" type="button" id="mb-help">Help</button>
+      <button class="ghost" type="button" id="mb-cancel">Cancel</button>
+      <button class="primary" type="submit" id="mb-apply">Sign in</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="help" class="help-dlg">
   <div class="panel-head">
     <h2>Help · <span dir="rtl">التعليمات</span></h2>
@@ -295,13 +406,46 @@
   </div>
 </dialog>
 
+<dialog id="micdlg">
+  <div class="panel-head">
+    <h2>Microphone check · <span dir="rtl">فحص الميكروفون</span></h2>
+    <button class="x" type="button" id="close-mic" aria-label="Close">×</button>
+  </div>
+  <div class="panel-body">
+    <section class="mic-step">
+      <h3>1. Windows privacy settings</h3>
+      <ul class="mic-checks" id="mic-privacy"></ul>
+      <div class="ctl"><button class="ghost" type="button" data-settings="microphone">Open Windows microphone settings</button></div>
+    </section>
+    <section class="mic-step">
+      <h3>2. Microphone to use</h3>
+      <div class="ctl"><select id="mic-device"></select>
+        <button class="ghost" type="button" data-settings="sound">Windows sound settings</button></div>
+      <p class="mic-note" id="mic-device-note"></p>
+    </section>
+    <section class="mic-step">
+      <h3>3. Test</h3>
+      <div class="ctl"><button class="primary" type="button" id="mic-test">Test the microphone</button><div class="meter" id="mic-meter"><span></span></div></div>
+      <p class="mic-result" id="mic-result" role="status"></p>
+    </section>
+    <p class="mic-note">Nothing is recorded or sent during the test: the app only measures the sound level.</p>
+  </div>
+  <div class="panel-foot">
+    <span class="file"></span>
+    <button class="ghost" type="button" id="mic-help">Help</button>
+    <button class="primary" type="button" id="mic-done">Done</button>
+  </div>
+</dialog>
+
 <dialog id="welcome" class="welcome">
   <div class="panel-head"><h2>Welcome to Inbox Chat</h2></div>
   <div class="panel-body">
-    <p>An assistant for your classic Outlook mailbox. It reads your mail, answers questions about it and saves replies
+    <p>An assistant for your work mailbox, in classic Outlook or on an Exchange server. It reads your mail, answers questions about it and saves replies
       as <strong>drafts</strong> — it never sends anything.</p>
     <p>To start, either load a settings file (from another PC or a colleague), or choose your LLM in <strong>Settings</strong>
       and describe yourself in <strong>Profile</strong>. <strong>Help</strong> (top right, or F1) explains everything step by step.</p>
+    <p>No classic Outlook on this PC? The app can connect straight to your organisation's Exchange server:
+      <button class="linkish" type="button" id="welcome-exchange">Connect to Exchange…</button></p>
     <p class="help" id="welcome-msg"></p>
   </div>
   <div class="panel-foot">

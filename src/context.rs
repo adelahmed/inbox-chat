@@ -55,6 +55,7 @@ impl UserContext {
             p.style.font_family = "Calibri".into();
         }
         p.language = p.language.trim().chars().take(40).collect();
+        p.style.instructions = p.style.instructions.trim().chars().take(crate::profile::INSTRUCTIONS_MAX).collect();
         p.style.font_size_pt = p.style.font_size_pt.clamp(8.0, 36.0);
         if !p.style.greeting_single.contains("{name}") {
             return Err("The single-recipient greeting must contain {name}.".into());
@@ -72,6 +73,11 @@ impl UserContext {
             *me = self.mail.whoami().ok().filter(|(n, s)| !n.is_empty() || !s.is_empty());
         }
         me.clone()
+    }
+
+    /// Forget the detected owner: the mailbox source changed (Outlook ↔ Exchange).
+    pub fn reset_identity(&self) {
+        *self.me.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Names/addresses that mean "the user" in To/CC lines.
@@ -217,6 +223,13 @@ impl UserContext {
             "" => "\n\nWrite drafts in the language of the email being answered unless the user asks otherwise.".to_string(),
             lang => format!("\n\nWrite drafts in {lang} unless the user asks for another language."),
         });
+        let rules = p.style.instructions.trim();
+        if !rules.is_empty() {
+            s.push_str(&format!(
+                "\n\nThe user's own writing instructions — follow them in every draft, reply and suggested reply you \
+                 write for the user (they take precedence over the general guidance above):\n{}",
+                truncate_chars(rules, crate::profile::INSTRUCTIONS_MAX)));
+        }
         if p.learning.enabled && self.example_count() > 0 {
             let (from, subject, text) = about.unwrap_or(("", "", ""));
             let ex = self.examples_for(from, subject, text, 3);
@@ -263,5 +276,23 @@ mod tests {
         assert_eq!(hints, ["Customer Experience", "الخدمات المتميزة", "تجربة العملاء", "Rania Saeed", "منى الخطيب"],
                    "department name and keywords, then correspondents by frequency; not the user, no addresses, no duplicates");
         assert_eq!(ctx.voice_hints(1).last().map(String::as_str), Some("Rania Saeed"), "capped");
+    }
+
+    #[test]
+    fn additional_instructions_reach_every_writing_prompt() {
+        let ctx = UserContext::load(Arc::new(Store::in_memory()), Arc::new(FakeMail::seeded()));
+        assert!(!ctx.prompt_section(None).contains("writing instructions"), "nothing when empty");
+        let mut p = Profile::default();
+        p.style.instructions = format!("  Avoid the passive voice.\n{}  ", "x".repeat(5000));
+        ctx.save(p).unwrap();
+        let saved = ctx.profile().style.instructions;
+        assert!(saved.starts_with("Avoid the passive voice.") && saved.chars().count() == crate::profile::INSTRUCTIONS_MAX,
+                "trimmed and capped");
+        assert!(!ctx.profile().style.enabled, "style (greeting/sign-off) still off");
+        let s = ctx.prompt_section(None);
+        assert!(s.contains("writing instructions") && s.contains("Avoid the passive voice."), "used even with the style off");
+        // Profiles saved before the field existed load with no instructions.
+        let old: Profile = serde_json::from_value(json!({"style": {"enabled": true, "signoff": "Thanks"}})).unwrap();
+        assert_eq!((old.style.instructions.as_str(), old.style.signoff.as_str()), ("", "Thanks"));
     }
 }

@@ -18,11 +18,12 @@
 </nav>
 <main>
 <h1>دليل الإعداد</h1>
-<p class="lead">تجمع نافذتان كل الخيارات: <span class="ui">Settings</span> لنموذج الذكاء الاصطناعي، و<span class="ui">Profile</span> للتعريف بك
-  وبأسلوب كتابتك. تسري التغييرات على طلبك التالي دون الحاجة إلى إعادة تشغيل التطبيق.</p>
+<p class="lead">تجمع ثلاث نوافذ كل الخيارات: <span class="ui">Mailbox</span> لمصدر بريدك، و<span class="ui">Settings</span> لنموذج الذكاء
+  الاصطناعي، و<span class="ui">Profile</span> للتعريف بك وبأسلوب كتابتك. تسري التغييرات على طلبك التالي دون الحاجة إلى إعادة تشغيل التطبيق.</p>
 
 <div class="toc"><b>في هذه الصفحة</b>
   <ol>
+    <li><a href="#mailbox">صندوق بريدك: Outlook أو Exchange</a></li>
     <li><a href="#llm">اختيار نموذج الذكاء الاصطناعي</a></li>
     <li><a href="#ollama">إعداد Ollama</a></li>
     <li><a href="#cloud">استخدام مزوّد سحابي</a></li>
@@ -36,7 +37,50 @@
   </ol>
 </div>
 
-<h2 id="llm">1. اختيار نموذج الذكاء الاصطناعي</h2>
+<h2 id="mailbox">1. صندوق بريدك: Outlook أو Exchange</h2>
+<p>يحدد زر <span class="ui">Mailbox</span> في الشريط العلوي مصدر بريدك. ويبيّن الضوء المجاور له المصدر المستخدم، ويتحول إلى الأحمر إذا تعذّر
+  الوصول إلى صندوق البريد (أشر إليه لترى السبب).</p>
+<table>
+  <tr><th>المصدر</th><th>متى تستخدمه</th></tr>
+  <tr><td><span class="ui">Classic Outlook</span><br><span class="muted">الافتراضي</span></td><td>عندما يكون Outlook الكلاسيكي مثبتاً ومعدّاً على
+    هذا الجهاز. يقرأ التطبيق صندوق بريده، ويشغّل Outlook مصغّراً إن لم يكن يعمل.</td></tr>
+  <tr><td><span class="ui">Exchange server</span></td><td>عندما لا يتوفر Outlook الكلاسيكي على هذا الجهاز، أو تفضّل عدم استخدامه. يتصل التطبيق
+    مباشرة بخادم <b>Exchange المحلي</b> لدى جهتك عبر خدمات Exchange على الويب (<span class="en">EWS</span>). ولا يدعم التطبيق
+    <span class="en">Exchange Online (Microsoft 365)</span>.</td></tr>
+</table>
+<h3>الاتصال بخادم Exchange</h3>
+<ol class="steps">
+  <li><span class="ui">Email address</span>: عنوان بريدك في العمل.</li>
+  <li><span class="ui">Sign in with</span>: اختر <span class="en">User name and password</span>، أو <span class="en">My Windows sign-in</span> على جهاز
+    عمل منضم إلى شبكة جهتك، فلا تحتاج إلى كتابة شيء أو حفظه.</li>
+  <li><span class="ui">User name</span>: غالباً بالصيغة <code>DOMAIN\name</code>، واتركه فارغاً لتسجيل الدخول بعنوان بريدك.
+    <span class="ui">Password</span>: كلمة مرور العمل.</li>
+  <li><span class="ui">Exchange server</span>: اسم الخادم الذي تزودك به إدارة تقنية المعلومات، وهو عادةً الاسم نفسه في Outlook على الويب، مثل
+    <code>mail.example.com</code>. ويقبل التطبيق أيضاً عنوان EWS الكامل مثل <code>https://mail.example.com/EWS/Exchange.asmx</code>، وتعرض النافذة
+    العنوان الذي سيستخدمه.</li>
+  <li><span class="ui">Security</span> والمنفذ: أبقِ <span class="en">HTTPS, checked by Windows</span> (المنفذ 443) ما لم تطلب إدارة تقنية المعلومات
+    غير ذلك. أما <span class="en">HTTP, not encrypted</span> (المنفذ 80) فينقل بريدك عبر الشبكة دون حماية، ومع ذلك لا يرسل التطبيق كلمة المرور
+    نصاً مقروءاً أبداً.</li>
+  <li>انقر <span class="ui">Sign in</span>. عندما يقبل الخادم تسجيل الدخول ينتقل التطبيق إليه ويعرض مجلداتك.</li>
+</ol>
+<div class="callout warn"><span class="t">لا يعيد التطبيق تجربة كلمة مرور رفضها الخادم.</span> إذا رفض الخادم اسم المستخدم أو كلمة المرور، يتوقف
+  التطبيق ويعرض الرسالة، ولا يعيد المحاولة من تلقاء نفسه، لأن تكرار المحاولات قد يقفل حسابك. وإذا رفض الخادم كلمة مرور محفوظة يحذفها
+  التطبيق: اكتب كلمة المرور الصحيحة وانقر <span class="ui">Sign in</span> مجدداً.</div>
+<h3 id="certificate">عندما لا يثق Windows بشهادة الخادم</h3>
+<p>تصدر جهات كثيرة شهادات خوادمها بنفسها. فإذا لم يثق Windows بالشهادة، تعرضها النافذة: لمن صدرت ومن أصدرها، وتاريخَي صلاحيتها،
+  و<b>بصمتها SHA-256</b>. اطلب من إدارة تقنية المعلومات تأكيد البصمة، ثم انقر <span class="ui">Trust this certificate and sign in</span>. بعدها
+  يقبل التطبيق تلك الشهادة بعينها لذلك الخادم (ويظهر في <span class="ui">Security</span> الخيار <span class="en">HTTPS, a certificate I trusted</span>)،
+  ويرفض أي شهادة غيرها. وعندما يحصل الخادم على شهادة جديدة تعرضها النافذة مجدداً لتؤكدها. وإذا غيّرت الخادم أو المنفذ يحذف التطبيق
+  الشهادة الموثوقة.</p>
+<ul>
+  <li>يحفظ التطبيق كلمة المرور مشفّرة لحساب Windows الخاص بك، ولا يعرضها مرة أخرى.</li>
+  <li>يعيدك <span class="ui">Classic Outlook → Use Outlook</span> إلى Outlook، وحدد <span class="ui">Also delete the saved Exchange password</span>
+    لحذف كلمة المرور أيضاً.</li>
+  <li>مع Exchange يفتح زر <span class="ui">Open in Outlook on the web</span> في جزء القراءة الرسالةَ في متصفح الويب.</li>
+  <li>عند تغيير صندوق البريد يحذف التطبيق ما تعلّمه من الصندوق السابق (الردود، وجهات الاتصال، ولوحات ✨، والمتابعات)، ثم يبدأ التعلّم من جديد.</li>
+</ul>
+
+<h2 id="llm">2. اختيار نموذج الذكاء الاصطناعي</h2>
 <p>افتح <span class="ui">Settings</span> واختر مزوّداً من أعلى النافذة. يتذكر التطبيق لكل مزوّد عنوانه ومفتاحه ونموذجه، فيمكنك التنقل بينها.</p>
 <table>
   <tr><th>المزوّد</th><th>مكان العمل</th><th>العنوان الافتراضي</th><th>النموذج الافتراضي</th></tr>
@@ -52,7 +96,7 @@
   أما Ollama فيُبقي كل شيء على أجهزتك.</div>
 <p>انقر <span class="ui">Save</span> عند الانتهاء. يتحول ضوء <b>LLM</b> في الشريط العلوي إلى الأخضر عندما يستجيب النموذج.</p>
 
-<h2 id="ollama">2. إعداد Ollama</h2>
+<h2 id="ollama">3. إعداد Ollama</h2>
 <ol class="steps">
   <li><b>ثبّت Ollama</b> من <a href="https://ollama.com">ollama.com</a> على هذا الجهاز، أو استخدم خادم Ollama في شبكتك.</li>
   <li><b>نزّل نموذجاً يدعم الأدوات</b>، مثلاً بكتابة الأمر التالي في موجه الأوامر: <code>ollama pull qwen3:8b</code>.
@@ -62,7 +106,7 @@
   <li><b>اختر النموذج</b> من القائمة واحفظ.</li>
 </ol>
 
-<h2 id="cloud">3. استخدام مزوّد سحابي</h2>
+<h2 id="cloud">4. استخدام مزوّد سحابي</h2>
 <ol class="steps">
   <li><b>أنشئ مفتاح API</b> من لوحة المطورين لدى المزوّد: OpenAI أو Anthropic أو Google AI Studio أو Moonshot. وقد يترتب على الاستخدام رسوم.</li>
   <li><b>في الإعدادات</b> اختر المزوّد، والصق المفتاح في <span class="ui">API key</span>.</li>
@@ -71,7 +115,7 @@
 <div class="callout ok"><span class="t">مفتاحك محمي.</span> يحفظه التطبيق مشفّراً بآلية Windows لحساب المستخدم الخاص بك، ولا يعرضه في النافذة مرة
   أخرى سوى أحرفه الأخيرة، ولا يرسله إلا إلى ذلك المزوّد. ويحذفه زر <span class="ui">Remove</span>.</div>
 
-<h2 id="connection">4. قائمة النماذج والوسيط والخيارات</h2>
+<h2 id="connection">5. قائمة النماذج والوسيط والخيارات</h2>
 <table>
   <tr><th>الحقل</th><th>وظيفته</th></tr>
   <tr><td><span class="ui">Model</span><br>النموذج</td><td>يعرض النماذج التي يتيحها الخادم، ويعيد <span class="ui">⟳ Refresh</span> تحميل القائمة.
@@ -89,7 +133,7 @@
   <tr><td><span class="ui">Your name</span><br>اسمك</td><td>ليكتب المساعد من منظورك.</td></tr>
 </table>
 
-<h2 id="voice">5. الإدخال الصوتي</h2>
+<h2 id="voice">6. الإدخال الصوتي</h2>
 <p>يحوّل زر <span class="ui">🎤</span> في المحادثة ما تقوله إلى نص (راجع <a href="guide.html#voice">التحدث بدلاً من الكتابة</a>). ويتولى
   <span class="en">Google Gemini</span> هذا التحويل، لذا يحتاج إلى <b>مفتاح API لـ Gemini</b> حتى لو كان مزوّد آخر يجيب في المحادثة. ولإضافة
   المفتاح وأنت تستخدم مزوّداً آخر: اختر <span class="ui">Google Gemini</span> في الإعدادات، والصق المفتاح، ثم اختر مزوّد المحادثة مجدداً واحفظ.</p>
@@ -111,11 +155,14 @@
   مراجعون من البشر؛ ولا ينطبق ذلك على مفتاح من مشروع <span class="en">Google Cloud</span> مفعّل فيه الدفع (الفئة المدفوعة). ولا يحفظ التطبيق
   التسجيل على هذا الجهاز ولا في المحادثة، بل يحفظ النص وحده بوصفه رسالتك.</div>
 
-<h2 id="profile">6. الملف الشخصي: معلومات عنك</h2>
+<h2 id="profile">7. الملف الشخصي: معلومات عنك</h2>
 <p>من خلال <span class="ui">Profile → About me &amp; department</span> تعرّف التطبيق بنفسك، فيميّز ما يخصك ويفهم عملك.</p>
+<p>ويوفر عليك زر <span class="ui">✨ Fill in from my emails</span> الكتابة: يقرأ المساعد أحدث 40 رسالة واردة إليك، وخواتيم آخر 15 رسالة أرسلتها،
+  ويقترح الحقول أدناه. راجعها وعدّلها، فلا يحفظ التطبيق شيئاً حتى تنقر <span class="ui">Save</span>. ويعمل الزر بعد اتصال نموذج الذكاء الاصطناعي
+  وصندوق بريدك. ومع المزوّد السحابي يرسل التطبيق هذه الرسائل إليه.</p>
 <table>
   <tr><th>الحقل</th><th>الاستخدام</th></tr>
-  <tr><td><span class="ui">How you appear in To/CC</span></td><td>أسماء العرض وعناوينك، واحد في كل سطر. يكتشف التطبيق حساب Outlook الخاص بك
+  <tr><td><span class="ui">How you appear in To/CC</span></td><td>أسماء العرض وعناوينك، واحد في كل سطر. يكتشف التطبيق حساب بريدك
     تلقائياً، وأضف غيره إن وجد: عنواناً قديماً، أو صندوقاً مشتركاً ترد نيابة عنه.</td></tr>
   <tr><td><span class="ui">Ways people mention you</span></td><td>كيف يخاطبك الناس في نص الرسائل، مثل «د. سامي» أو <span class="en">“Dr. Sam”</span>.
     ويمنح ذلك شارة <span class="tag mentions_you">Mentions you</span>.</td></tr>
@@ -128,13 +175,16 @@
     احرص على خلوّها من البيانات الشخصية أو السرية.</td></tr>
 </table>
 
-<h2 id="style">7. الملف الشخصي: أسلوب الكتابة</h2>
+<h2 id="style">8. الملف الشخصي: أسلوب الكتابة</h2>
 <p>تتحكم <span class="ui">Profile → Writing style</span> في شكل المسودات. ويطبّق التطبيق الأسلوب بنفسه، فتأتي كل مسودة متسقة أياً كان ما
   يكتبه النموذج.</p>
 <table>
   <tr><th>الحقل</th><th>مثال</th><th>ملاحظات</th></tr>
   <tr><td><span class="ui">Language</span></td><td><code>Arabic</code></td><td>لغة الملخصات والاقتراحات والمسودات. اتركه فارغاً ليجيب
     التطبيق بلغة كل رسالة.</td></tr>
+  <tr><td><span class="ui">Additional instructions</span><br>تعليمات إضافية</td><td>«لا تستخدم صيغة المبني للمجهول، واكتب "تم" أو "يتم" مع
+    المصدر»</td><td>قواعد يلتزم بها المساعد كلما كتب لك: المسودات والردود والردود المقترحة، حتى عند إيقاف <span class="ui">Apply my style</span>.
+    وتتسع لـ 4000 حرف.</td></tr>
   <tr><td><span class="ui">Apply my style</span></td><td>☑</td><td>يفعّل القواعد أدناه. وعند إيقافه تتضمن المسودات النص فقط.</td></tr>
   <tr><td><span class="ui">Greeting, one recipient</span></td><td>«مع التحية والتقدير ل{name}»</td><td>يضع التطبيق مكان <code>{name}</code>
     طريقة مخاطبتك للشخص، مما تعلّمه من رسائلك السابقة، أو اسمه الأول.</td></tr>
@@ -144,16 +194,17 @@
     الشخص وحده في سطر «إلى».</td></tr>
   <tr><td><span class="ui">Sign-off</span></td><td>«مع تحياتي<br>-سامي»</td><td>عبارة الختام، ويمكن أن تمتد على عدة أسطر.</td></tr>
   <tr><td><span class="ui">Font</span>، <span class="ui">Right-to-left</span></td><td><span class="en">Sakkal Majalla 14</span></td><td>خط نصك في
-    المسودة وحجمه واتجاهه. للعربية اختر خطاً عربياً وفعّل <span class="ui">Right-to-left</span>.</td></tr>
+    المسودة وحجمه واتجاهه. للعربية اختر خطاً عربياً وفعّل <span class="ui">Right-to-left</span>. وتعرض القائمة الخطوط المثبتة على هذا الجهاز
+    مرتبة أبجدياً من A إلى Z.</td></tr>
 </table>
 <p>تتصل التحية العربية بالاسم اتصالاً صحيحاً: ل + الأستاذ خالد ← للأستاذ خالد. وتعرض المعاينة أسفل الحقول النتيجة قبل الحفظ.</p>
 <div class="callout tip"><span class="t">تكتب بالإنجليزية؟</span> استخدم مثلاً <code>Dear {name},</code> و<code>Dear all,</code>
   و<code>Best regards</code> مع خط مثل Calibri، دون تفعيل <span class="ui">Right-to-left</span>.</div>
 
-<h2 id="behaviour">8. الملف الشخصي: التعلّم والسلوك</h2>
+<h2 id="behaviour">9. الملف الشخصي: التعلّم والسلوك</h2>
 <table>
   <tr><th>الخيار</th><th>الافتراضي</th><th>وظيفته</th></tr>
-  <tr><td><span class="ui">Mark emails as read…</span></td><td>مفعّل</td><td>يضع علامة «مقروءة» على الرسالة في Outlook عند فتحها، أو عندما يعالجها المساعد.</td></tr>
+  <tr><td><span class="ui">Mark emails as read…</span></td><td>مفعّل</td><td>يضع علامة «مقروءة» على الرسالة في صندوق بريدك عند فتحها، أو عندما يعالجها المساعد. ومع Exchange لا يرسل التطبيق إشعار قراءة.</td></tr>
   <tr><td><span class="ui">Learn from my sent replies</span></td><td>مفعّل</td><td>يقرأ العناصر المرسلة ليتعلّم ردودك وجهات اتصالك، ويحفظها على هذا الجهاز فقط.</td></tr>
   <tr><td><span class="ui">Show the summary &amp; suggested reply automatically…</span></td><td>مفعّل</td><td>يملأ لوحة ✨ عند فتح الرسالة. وعند
     إيقافه ينتظر نقرك.</td></tr>
@@ -162,16 +213,17 @@
 <p>يبدأ <span class="ui">Learn now</span> جولة تعلّم فوراً، ويحذف <span class="ui">Forget learned replies</span> ما تعلّمه التطبيق ولوحات ✨
   المحفوظة، دون أي أثر على رسائلك.</p>
 
-<h2 id="files">9. ملفات الإعدادات (استيراد / تصدير)</h2>
+<h2 id="files">10. ملفات الإعدادات (استيراد / تصدير)</h2>
 <p>يحفظ قسم <span class="ui">Settings → Import / export</span> إعدادات الذكاء الاصطناعي وملفك الشخصي (الإدارة، والكلمات المفتاحية، واللغة،
-  وأسلوب الكتابة، وخيارات التعلّم) في ملف واحد، ويحمّل مثل هذا الملف على جهاز آخر أو لشخص آخر. استخدمه في:</p>
+  وأسلوب الكتابة، وخيارات التعلّم) وإعدادات خادم Exchange إن وجدت، في ملف واحد، ويحمّل مثل هذا الملف على جهاز آخر أو لشخص آخر. استخدمه في:</p>
 <ul>
   <li>نقل إعدادك إلى حاسب جديد؛</li>
   <li>تزويد الفريق بنقطة بداية واحدة (عنوان الخادم، والنموذج، ونبذة الإدارة)، ثم يضيف كل شخص اسمه وأسلوبه؛</li>
   <li>الاحتفاظ بنسخة من إعداداتك.</li>
 </ul>
 <p>لا يتضمن الملف مفاتيح API إلا إذا حددت <span class="ui">Include API keys</span>، وعندها يكتبها التطبيق نصاً مقروءاً، فاحرص على سرية الملف.
-  ولا يصدّر التطبيق أبداً الردود المتعلَّمة ولا المحادثات. ويفحص الملف كاملاً قبل حفظ أي شيء، فلا يغيّر الملف التالف شيئاً. وعند التثبيت
+  ولا يصدّر التطبيق أبداً الردود المتعلَّمة ولا المحادثات ولا كلمة مرور Exchange ولا الشهادة الموثوقة، ويستخدم إعدادات Exchange المستوردة
+  بعد تسجيل دخولك من <span class="ui">Mailbox</span>. ويفحص الملف كاملاً قبل حفظ أي شيء، فلا يغيّر الملف التالف شيئاً. وعند التثبيت
   الجديد تعرض نافذة الترحيب استيراد ملف مباشرة.</p>
 <pre><code>{
   "format": "inbox-chat-settings",
@@ -180,15 +232,17 @@
            "providers": { "ollama": { "url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false } } },
   "profile": { "dept_name": "Customer Experience", "language": "English",
                "style": { "enabled": true, "greeting_single": "Dear {name},", "greeting_multi": "Dear all,",
-                          "signoff": "Best regards\nSam", "font_family": "Calibri", "font_size_pt": 11, "rtl": false } }
+                          "signoff": "Best regards\nSam", "font_family": "Calibri", "font_size_pt": 11, "rtl": false } },
+  "account": { "email": "sam@example.com", "username": "", "server": "mail.example.com", "port": 443,
+               "security": "tls", "auth": "password" }
 }</code></pre>
-<p class="muted">يمكن الاستغناء عن أي من الجزأين، وتبقى الحقول غير الموجودة في الملف على قيمها الحالية.</p>
+<p class="muted">يمكن الاستغناء عن أي جزء، وتبقى الحقول غير الموجودة في الملف على قيمها الحالية.</p>
 
-<h2 id="advanced">10. متقدم: خيارات التشغيل</h2>
+<h2 id="advanced">11. متقدم: خيارات التشغيل</h2>
 <p>للمسؤولين والمستخدمين المتقدمين. تحدد متغيرات البيئة القيم الابتدائية، وتتقدم عليها القيم المحفوظة في الإعدادات.</p>
 <table>
   <tr><th>الخيار</th><th>الأثر</th></tr>
-  <tr><td><code>--demo</code> أو <code>INBOX_CHAT_DEMO=1</code></td><td>صندوق بريد تجريبي؛ لا يتعامل التطبيق مع Outlook ولا يحفظ شيئاً.</td></tr>
+  <tr><td><code>--demo</code> أو <code>INBOX_CHAT_DEMO=1</code></td><td>صندوق بريد تجريبي؛ لا يتعامل التطبيق مع Outlook ولا Exchange، ولا يحفظ شيئاً.</td></tr>
   <tr><td><code>INBOX_CHAT_DB</code></td><td>المسار الكامل لملف البيانات بدلاً من الملف القياسي (راجع <a href="data.html#move">البيانات والخصوصية</a>).</td></tr>
   <tr><td><code>INBOX_CHAT_PROVIDER</code></td><td>إحدى القيم: <code>ollama</code> أو <code>openai</code> أو <code>anthropic</code> أو <code>gemini</code> أو <code>kimi</code>.</td></tr>
   <tr><td><code>OLLAMA_URL</code>، <code>OLLAMA_MODEL</code></td><td>عنوان خادم Ollama والنموذج.</td></tr>

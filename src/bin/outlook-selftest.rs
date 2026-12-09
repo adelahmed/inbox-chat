@@ -1,6 +1,7 @@
 //! Read-only check of the real Outlook connection. Prints counts and yes/no answers only — never mail
 //! content — and never writes anything:
 //!     cargo run --bin outlook-selftest
+//! `--ews` runs the same checks on the Exchange mailbox set up in the app's Mailbox window (sign in there first).
 //! `--voice file.wav ["name; name"]` instead checks voice input: it transcribes that test recording with the voice and
 //! Gemini settings saved by the app, and prints the transcript (of the file, not of any mail).
 
@@ -14,6 +15,10 @@ fn main() {
         let hints: Vec<String> = argv.get(pos + 2).map(|h| h.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect())
             .unwrap_or_default();
         std::process::exit(voice_check(argv.get(pos + 1).map(String::as_str).unwrap_or(""), &hints));
+    }
+
+    if argv.iter().any(|a| a == "--ews") {
+        std::process::exit(ews_check());
     }
 
     let o = OutlookMail::start();
@@ -188,6 +193,54 @@ fn main() {
 
     report("classic Outlook process detected", if inbox_chat::outlook::outlook_running() { Ok("OUTLOOK.EXE running".into()) }
            else { Err("not running (the app would start it)".into()) });
+    let recent = mailbox_checks(&o, &mut report);
+
+    // --llm: also exercise learning, recipient lookup and the insights panel with the user's configured LLM.
+    // In-memory store (nothing saved, nothing written to Outlook); prints counts and lengths only.
+    if std::env::args().any(|a| a == "--llm") {
+        use inbox_chat::{agent::ChatAgent, settings::Settings, store::Store, tools::MailTools};
+        use std::sync::Arc;
+        let store = Arc::new(Store::memory().unwrap());
+        // The LLM settings saved by the app (read only; keys decrypt for the same Windows user).
+        let app_db = Store::open(&Store::default_path()).map(Arc::new).unwrap_or_else(|_| store.clone());
+        let settings = Arc::new(Settings::load(app_db));
+        let mail: Arc<dyn MailStore> = Arc::new(o);
+        let agent = ChatAgent::new(MailTools::new(mail.clone(), store.clone()), settings.clone());
+        let ctx = agent.tools.ctx.clone();
+        let mut p = ctx.profile();
+        p.learning.days_back = 90;
+        p.learning.max_examples = 60;
+        let t0 = std::time::Instant::now();
+        report("learn (90 days, ≤60 replies)", inbox_chat::learn::learn(mail.as_ref(), &store, &p.style, &p.learning, &Default::default())
+            .map(|r| format!("{} sent items read, {} replies learned, {} correspondents, {:.0}s", r.scanned, r.added,
+                             store.contact_count().unwrap_or(0), t0.elapsed().as_secs_f64())).map_err(|e| e.to_string()));
+        report("index inbox senders", inbox_chat::learn::index_senders(mail.as_ref(), &store, 90, 300)
+            .map(|n| format!("{n} added, {} correspondents", store.contact_count().unwrap_or(0))).map_err(|e| e.to_string()));
+        report("whoami", ctx.detected().map(|(n, e)| format!("name {} chars, email has @: {}", n.chars().count(), e.contains('@')))
+            .ok_or_else(|| "not detected".to_string()));
+        let top: Vec<_> = store.contacts(3).unwrap_or_default();
+        if let Some(c) = top.first() {
+            let first = c.name.split_whitespace().next().unwrap_or("").to_string();
+            report("recipient lookup by first name of a frequent contact", Ok(format!("{} match(es)", ctx.match_contacts(&first).len())));
+        }
+        let cfg = settings.get();
+        if let Some(first) = &recent {
+            let t1 = std::time::Instant::now();
+            report(&format!("insights via {}", cfg.provider), agent.insights(first, true)
+                .map(|i| format!("summary {} chars, {} actions, needs_reply={}, reply {} chars, greeting_name {} chars, {:.0}s",
+                                 i.summary.chars().count(), i.actions.len(), i.needs_reply, i.reply.chars().count(),
+                                 i.greeting_name.chars().count(), t1.elapsed().as_secs_f64())));
+        }
+    }
+
+    println!("\n{}", if failures == 0 { "All read-only checks passed." } else { "Some checks failed." });
+    std::process::exit(if failures == 0 { 0 } else { 1 });
+}
+
+/// The read-only checks any mailbox must pass (Outlook or Exchange): counts and yes/no answers only.
+/// Returns the id of the newest Inbox email of the last 30 days, if any.
+#[cfg(windows)]
+fn mailbox_checks(o: &dyn inbox_chat::mail::MailStore, report: &mut dyn FnMut(&str, Result<String, String>)) -> Option<String> {
     let folders = o.list_folders(2);
     report("list_folders", folders.as_ref().map(|f| format!("{} folders", f.len())).map_err(|e| e.to_string()));
 
@@ -245,47 +298,62 @@ fn main() {
         other => Err(format!("unexpected: {:?}", other.map(|v| v.len()))),
     });
     report("list_drafts", o.list_drafts(5).map(|d| format!("{} drafts", d.len())).map_err(|e| e.to_string()));
+    recent.ok().and_then(|m| m.first().map(|s| s.entry_id.clone()))
+}
 
-    // --llm: also exercise learning, recipient lookup and the insights panel with the user's configured LLM.
-    // In-memory store (nothing saved, nothing written to Outlook); prints counts and lengths only.
-    if std::env::args().any(|a| a == "--llm") {
-        use inbox_chat::{agent::ChatAgent, settings::Settings, store::Store, tools::MailTools};
-        use std::sync::Arc;
-        let store = Arc::new(Store::memory().unwrap());
-        // The LLM settings saved by the app (read only; keys decrypt for the same Windows user).
-        let app_db = Store::open(&Store::default_path()).map(Arc::new).unwrap_or_else(|_| store.clone());
-        let settings = Arc::new(Settings::load(app_db));
-        let mail: Arc<dyn MailStore> = Arc::new(o);
-        let agent = ChatAgent::new(MailTools::new(mail.clone(), store.clone()), settings.clone());
-        let ctx = agent.tools.ctx.clone();
-        let mut p = ctx.profile();
-        p.learning.days_back = 90;
-        p.learning.max_examples = 60;
-        let t0 = std::time::Instant::now();
-        report("learn (90 days, ≤60 replies)", inbox_chat::learn::learn(mail.as_ref(), &store, &p.style, &p.learning, &Default::default())
-            .map(|r| format!("{} sent items read, {} replies learned, {} correspondents, {:.0}s", r.scanned, r.added,
-                             store.contact_count().unwrap_or(0), t0.elapsed().as_secs_f64())).map_err(|e| e.to_string()));
-        report("index inbox senders", inbox_chat::learn::index_senders(mail.as_ref(), &store, 90, 300)
-            .map(|n| format!("{n} added, {} correspondents", store.contact_count().unwrap_or(0))).map_err(|e| e.to_string()));
-        report("whoami", ctx.detected().map(|(n, e)| format!("name {} chars, email has @: {}", n.chars().count(), e.contains('@')))
-            .ok_or_else(|| "not detected".to_string()));
-        let top: Vec<_> = store.contacts(3).unwrap_or_default();
-        if let Some(c) = top.first() {
-            let first = c.name.split_whitespace().next().unwrap_or("").to_string();
-            report("recipient lookup by first name of a frequent contact", Ok(format!("{} match(es)", ctx.match_contacts(&first).len())));
-        }
-        let cfg = settings.get();
-        if let Some(first) = recent.as_ref().ok().and_then(|m| m.first()) {
-            let t1 = std::time::Instant::now();
-            report(&format!("insights via {}", cfg.provider), agent.insights(&first.entry_id, true)
-                .map(|i| format!("summary {} chars, {} actions, needs_reply={}, reply {} chars, greeting_name {} chars, {:.0}s",
-                                 i.summary.chars().count(), i.actions.len(), i.needs_reply, i.reply.chars().count(),
-                                 i.greeting_name.chars().count(), t1.elapsed().as_secs_f64())));
-        }
+/// `--ews`: the mailbox checks on the Exchange account saved in the app's Mailbox window, with the password the
+/// app saved (decrypted for the same Windows user). It never asks for a password and stops at a failed sign-in
+/// or an untrusted certificate: a refused password is never tried again. Read-only; counts only.
+#[cfg(windows)]
+fn ews_check() -> i32 {
+    use inbox_chat::{account, mail::MailStore, store::Store};
+    let Ok(store) = Store::open(&Store::default_path()) else { eprintln!("Could not open the app's data file."); return 2 };
+    let acc = account::Account::load(&store);
+    if acc.server.trim().is_empty() {
+        eprintln!("No Exchange server is set up: sign in under Mailbox in the app first.");
+        return 2;
     }
-
-    println!("\n{}", if failures == 0 { "All read-only checks passed." } else { "Some checks failed." });
-    std::process::exit(if failures == 0 { 0 } else { 1 });
+    // A refused password stops the test; the app's own copy is left for the app to deal with.
+    let mail = match inbox_chat::source::exchange(&acc, account::load_password(&store).as_deref(), || ()) {
+        Ok(m) => m,
+        Err(e) => { eprintln!("{e}"); return 2; }
+    };
+    let mut failures = 0;
+    let mut report = |name: &str, r: Result<String, String>| match r {
+        Ok(s) => println!("PASS {name}: {s}"),
+        Err(e) => {
+            failures += 1;
+            println!("FAIL {name}: {e}")
+        }
+    };
+    println!("Exchange ({}, {} sign-in)", if acc.security == "none" { "HTTP" } else { "HTTPS" }, acc.auth);
+    let t0 = std::time::Instant::now();
+    let me = match mail.sign_in() {
+        Ok((name, email)) => {
+            report("sign in", Ok(format!("name {} chars, email has @: {}, {:.1}s", name.chars().count(), email.contains('@'),
+                                         t0.elapsed().as_secs_f64())));
+            email
+        }
+        Err(e) => {
+            println!("FAIL sign in: {e}
+Stopped here: a failed sign-in is never retried.");
+            return 1;
+        }
+    };
+    let recent = mailbox_checks(&mail, &mut report);
+    report("page(sent)", mail.page("sent", 0, 25).map(|(items, more)| format!("{} items, has_more={more}", items.len()))
+        .map_err(|e| e.to_string()));
+    report("sent_items (learning)", mail.sent_items(0, 25)
+        .map(|(items, more)| format!("{} items, {} with recipients, has_more={more}", items.len(),
+                                     items.iter().filter(|i| !i.to.is_empty()).count()))
+        .map_err(|e| e.to_string()));
+    if let Some(id) = &recent {
+        report("related (replied / forwarded)", mail.related(id).map(|r| format!("{} related items", r.items.len())).map_err(|e| e.to_string()));
+    }
+    report("resolve own address", mail.resolve_name(&me).map(|r| format!("found: {}", r.is_some())).map_err(|e| e.to_string()));
+    println!("
+{} ({:.1}s)", if failures == 0 { "All read-only checks passed." } else { "Some checks failed." }, t0.elapsed().as_secs_f64());
+    if failures == 0 { 0 } else { 1 }
 }
 
 /// Transcribe a WAV file with the app's saved settings (Gemini key decrypted for the same Windows user).

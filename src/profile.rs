@@ -27,7 +27,14 @@ pub struct Style {
     pub font_family: String,
     pub font_size_pt: f32,
     pub rtl: bool,
+    /// The user's own rules for how the assistant writes (wording, grammar, tone), e.g. "avoid the Arabic
+    /// passive voice; use تم/يتم + verbal noun". Given to the model whenever it writes text for the user,
+    /// whether or not `enabled` (greeting/sign-off by code) is on.
+    pub instructions: String,
 }
+
+/// The longest "Additional instructions" text kept (it goes into every drafting prompt).
+pub const INSTRUCTIONS_MAX: usize = 4000;
 
 impl Default for Style {
     fn default() -> Self {
@@ -41,6 +48,7 @@ impl Default for Style {
             font_family: "Calibri".into(),
             font_size_pt: 11.0,
             rtl: false,
+            instructions: String::new(),
         }
     }
 }

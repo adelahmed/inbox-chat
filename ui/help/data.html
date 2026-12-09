@@ -55,18 +55,21 @@
 <h2 id="inside">2. What the data file holds</h2>
 <table>
   <tr><th>Contents</th><th>Details</th></tr>
-  <tr><td><b>Settings</b></td><td class="wrap">Provider, server addresses, models, proxy, voice input and other options.
+  <tr><td><b>Settings</b></td><td class="wrap">Provider, server addresses, models, proxy, voice input, your Exchange server settings and other options.
     Voice recordings themselves are never saved.</td></tr>
-  <tr><td><b>API keys</b></td><td class="wrap">Encrypted with Windows (DPAPI) for your Windows account: they cannot be read by other users or on another PC.</td></tr>
+  <tr><td><b>API keys, Exchange password</b></td><td class="wrap">Encrypted with Windows (DPAPI) for your Windows account: they cannot be read by
+    other users or on another PC.</td></tr>
   <tr><td><b>Profile</b></td><td class="wrap">Your names, department, keywords, background, language and writing style.</td></tr>
   <tr><td><b>Conversations</b></td><td class="wrap">Your chats with the assistant, including the parts of emails it read to answer.</td></tr>
-  <tr><td><b>Email ids</b></td><td class="wrap">The short ids (<code>m12</code>) linked to Outlook's internal ids, so links in old chats keep working.</td></tr>
+  <tr><td><b>Email ids</b></td><td class="wrap">The short ids (<code>m12</code>) linked to your mailbox's internal ids, so links in old chats keep working.</td></tr>
   <tr><td><b>Drafts log</b></td><td class="wrap">A list of the drafts the assistant saved for you.</td></tr>
   <tr><td><b>Learned replies and contacts</b></td><td class="wrap">Your past replies with the emails they answered, and the people you write to.</td></tr>
   <tr><td><b>✨ panels</b></td><td class="wrap">Saved summaries and suggestions, so reopening an email is instant.</td></tr>
   <tr><td><b>Follow-ups</b></td><td class="wrap">The requests found in your Sent Items and the ones you dismissed.</td></tr>
 </table>
-<p>Because the file contains text from your emails, treat it like your mailbox: don't share it and keep backups in a safe place.</p>
+<p>Because the file contains text from your emails, treat it like your mailbox: don't share it and keep backups in a safe place.
+  When you change mailbox (Outlook ↔ Exchange, or another account), the learned replies, contacts, ✨ panels and follow-ups of the previous
+  one are deleted.</p>
 
 <h2 id="backup">3. Back up and restore</h2>
 <ol class="steps">
@@ -80,8 +83,8 @@
 <h2 id="move">4. New PC or another location</h2>
 <ul>
   <li><b>New PC or Windows account:</b> the easiest way is <span class="ui">Settings → Export</span> on the old PC and
-    <span class="ui">Import</span> on the new one. If you copy the data file instead, enter your API keys again: they were encrypted
-    for the old account. Learned replies rebuild themselves from Sent Items either way.</li>
+    <span class="ui">Import</span> on the new one. If you copy the data file instead, enter your API keys and Exchange password again:
+    they were encrypted for the old account. Learned replies rebuild themselves from Sent Items either way.</li>
   <li><b>Another folder:</b> set the environment variable <code>INBOX_CHAT_DB</code> to the full path of the file you want, for example
     in a command prompt: <code>setx INBOX_CHAT_DB "D:\InboxChat\inbox-chat.db"</code>, then restart the app. To keep your data, close the app
     and move the existing file there first.</li>
@@ -93,12 +96,16 @@
   <code>%TEMP%\InboxChat\inline</code>. These are copies; you can delete them whenever the app is closed.</p>
 
 <h2 id="leaves">6. What leaves your PC</h2>
-<p>Inbox Chat talks to outside parties only for its AI: <b>the AI provider you chose in Settings</b> and, when you speak to it,
-  <b>Google Gemini</b>. The AI provider receives:</p>
+<p>With <b>Exchange</b> as your mailbox, the app connects from this PC straight to your organisation's Exchange server, as Outlook does.
+  Your password goes only to that server, and never in plain text.</p>
+<p>Beyond your mailbox, Inbox Chat talks to outside parties only for its AI: <b>the AI provider you chose in Settings</b> and, when you speak
+  to it, <b>Google Gemini</b>. The AI provider receives:</p>
 <ul>
   <li>your question and the emails the assistant reads to answer it (senders, recipients, subjects, text);</li>
   <li>each email you open, when automatic ✨ suggestions are on;</li>
-  <li>your profile's department, keywords and background, and a few of your past replies as style examples.</li>
+  <li>your profile's department, keywords, background and additional instructions, and a few of your past replies as style examples;</li>
+  <li>when you click <span class="ui">✨ Fill in from my emails</span> in Profile: your 40 most recent received emails (shortened) and the
+    closing lines of your last 15 sent ones.</li>
 </ul>
 <p>When you click <span class="ui">🎤</span>, Google Gemini receives the recording and, unless you untick
   <span class="ui">Spell names right</span>, the names of the 50 people you write to most and your department name and keywords. The recording
@@ -109,13 +116,13 @@
 <div class="callout warn"><span class="t">With a cloud provider</span>, mail content is processed by that company under its terms. Check
   your organisation's data policy first; the top bar shows a <b>cloud</b> badge whenever a cloud provider is selected.</div>
 
-<h2 id="outlook">7. What the app changes in Outlook</h2>
+<h2 id="outlook">7. What the app changes in your mailbox</h2>
 <table>
   <tr><th>Does</th><th>Never does</th></tr>
   <tr><td class="wrap">Saves reply, reply-all, forward and new-email <b>drafts</b> in your Drafts folder.<br>
-    Marks emails as <b>read</b> when you open them (can be turned off in Profile).<br>
-    Starts classic Outlook if it isn't running.</td>
-    <td class="wrap">Send email.<br>Delete, move, flag or categorise anything.<br>Change your Outlook settings or rules.</td></tr>
+    Marks emails as <b>read</b> when you open them (can be turned off in Profile); with Exchange, without sending read receipts.<br>
+    Starts classic Outlook if it isn't running (Outlook only).</td>
+    <td class="wrap">Send email.<br>Delete, move, flag or categorise anything.<br>Change your mailbox settings or rules.</td></tr>
 </table>
 
 <h2 id="safety">8. Built-in protection</h2>
@@ -125,7 +132,10 @@
   <li>Links ask before opening in your browser.</li>
   <li>Risky attachment types (programs, scripts) are refused, like in Outlook.</li>
   <li>Attachments you open are marked as downloaded from the internet, so Office opens them in Protected View.</li>
-  <li>API keys never appear in the window after you save them.</li>
+  <li>API keys and your Exchange password never appear in the window after you save them.</li>
+  <li>The Exchange connection checks the server's certificate (or accepts only the one certificate you trusted), and refuses any request
+    other than reading mail, saving drafts and marking emails as read, before it leaves the PC.</li>
+  <li>A password the server refused is never tried again automatically, so the app can't lock your account.</li>
 </ul>
 
 <h2 id="fresh">9. Starting fresh</h2>

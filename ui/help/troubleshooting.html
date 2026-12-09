@@ -18,9 +18,10 @@
 </nav>
 <main>
 <h1>Troubleshooting</h1>
-<p class="lead">The two lights in the top bar tell you where a problem is: <b>Outlook</b> for your mailbox, <b>LLM</b> for the AI model.</p>
+<p class="lead">The two lights in the top bar tell you where a problem is: the first for your mailbox (<b>Outlook</b> or <b>Exchange</b>),
+  <b>LLM</b> for the AI model. Point at a light to see the reason.</p>
 
-<h2>Outlook</h2>
+<h2>Mailbox</h2>
 <h3>The Outlook light is red or no folders appear</h3>
 <ul>
   <li>If Outlook was closed, the app starts it minimized and connects once it has loaded. This can take up to a minute and a half.</li>
@@ -32,7 +33,34 @@
 <p>This is Outlook's own security guard. Whether it appears depends on your organisation's settings and antivirus status. Choose
   <b>Allow</b> (for up to 10 minutes) to let Inbox Chat read your mail, or ask your IT team to approve the app.</p>
 <h3>Some pictures are missing in an email</h3>
-<p>Pictures stored on the internet are not downloaded, on purpose. Click <span class="ui">Open in Outlook</span> to see the email with them.</p>
+<p>Pictures stored on the internet are not downloaded, on purpose. Click <span class="ui">Open in Outlook</span> (with Exchange:
+  <span class="ui">Open in Outlook on the web</span>) to see the email with them.</p>
+<h3 id="exchange">Exchange: signing in or connecting fails</h3>
+<p>The app shows the server's answer under the fields. It never signs in again by itself after a failure: correct what the message says, then
+  click <span class="ui">Sign in</span> yourself.</p>
+<table>
+  <tr><th>Message</th><th>What to do</th></tr>
+  <tr><td class="wrap">“Sign-in failed: check the user name … and password”</td><td class="wrap">Check the user name (try <code>DOMAIN\name</code>
+    or <code>name@domain</code>) and type the password again; a saved password that was refused has been deleted. Too many wrong attempts can
+    lock your account, so check before you try again.</td></tr>
+  <tr><td class="wrap">“The server did not accept your Windows sign-in”</td><td class="wrap">This PC isn't signed in to your organisation's
+    network, or the server doesn't accept Windows sign-in. Choose <i>User name and password</i>.</td></tr>
+  <tr><td class="wrap">“Sign in to Exchange in Mailbox: no password is saved”</td><td class="wrap">Open <span class="ui">Mailbox</span> and sign in.</td></tr>
+  <tr><td class="wrap">“The server name … was not found”, “Could not connect”, “did not answer in time”</td><td class="wrap">Check the server
+    name and the port, and that this PC is on the work network or VPN.</td></tr>
+  <tr><td class="wrap">“Exchange Web Services were not found at this address (HTTP 404)”</td><td class="wrap">The name is not your Exchange
+    server, or EWS has another address: ask IT for the EWS address and paste it into <span class="ui">Exchange server</span>.</td></tr>
+  <tr><td class="wrap">“The server redirected the request”</td><td class="wrap">Use the Exchange server's own name, not a portal or web address
+    that forwards elsewhere.</td></tr>
+  <tr><td class="wrap">“The server refused access (HTTP 403)”</td><td class="wrap">EWS may be turned off for your account. Ask IT.</td></tr>
+  <tr><td class="wrap">“…asks for the password in plain text (Basic) over an unencrypted connection”</td><td class="wrap">Choose an HTTPS
+    security option: the app never sends a password unprotected.</td></tr>
+  <tr><td class="wrap">“The server's certificate is not trusted”</td><td class="wrap">See <a href="config.html#certificate">When
+    Windows doesn't trust the server's certificate</a>.</td></tr>
+  <tr><td class="wrap">“…it is not the certificate you trusted: it has changed”</td><td class="wrap">The server has a new certificate, for
+    example a renewed one, or something on the network is intercepting the connection. Trust the new one only after IT confirms its fingerprint.</td></tr>
+</table>
+<p>Exchange Online (Microsoft 365) is not supported: use classic Outlook there.</p>
 
 <h2>AI model</h2>
 <h3>The LLM light is red</h3>
@@ -59,7 +87,7 @@
 
 <h2>Drafts and recipients</h2>
 <h3>I can't find a draft</h3>
-<p>Drafts are saved in Outlook's <b>Drafts</b> folder (click it in the folder tree), newest first. The chat shows each saved draft as a step.</p>
+<p>Drafts are saved in your mailbox's <b>Drafts</b> folder (click it in the folder tree), newest first. The chat shows each saved draft as a step.</p>
 <h3>The assistant asks which person I mean</h3>
 <p>Several people match the name you gave. Answer with the full name or the email address. Names are learned from your Sent Items;
   <span class="ui">Profile → Learning &amp; behaviour → Learn now</span> picks up people you wrote to recently.</p>
@@ -70,6 +98,18 @@
   the draft is the model's text as written.</p>
 
 <h2>Voice input</h2>
+<h3 id="microphone">The app can't use the microphone</h3>
+<p>Open <span class="ui">Settings → Check the microphone…</span> (also offered when recording fails). It checks, step by step:</p>
+<ol>
+  <li><b>Windows privacy settings:</b> <b>Microphone access</b> and <b>Let desktop apps access your microphone</b> must be on. The check also
+    tells you when your organisation has turned the microphone off by policy; only IT can change that. Inbox Chat may not appear by name
+    in Windows' list of desktop apps: what matters is that the switch is on.</li>
+  <li><b>Microphone to use:</b> Windows' default microphone isn't always the one you use, for example in Teams. Choose your headset or
+    microphone here; the app remembers it on this PC.</li>
+  <li><b>Test:</b> listens for 5 seconds and shows the sound level. Nothing is recorded or sent.</li>
+</ol>
+<p>If the privacy switches are on and the test still fails, security software (an antivirus “microphone protection”) or another app holding
+  the microphone may be the cause.</p>
 <h3>“The microphone is blocked”</h3>
 <p>Windows doesn't let desktop apps use the microphone. Open <b>Settings → Privacy &amp; security → Microphone</b> and turn on
   <b>Microphone access</b> and <b>Let desktop apps access your microphone</b>. On a company PC this can be locked by policy; ask your IT team.</p>
