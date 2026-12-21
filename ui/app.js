@@ -722,8 +722,9 @@
   });
 
   // ------------------------------------------------------------------ voice input
-  // 🎤 records the microphone; the page converts the recording to 16 kHz mono WAV and Rust has Google Gemini
-  // turn it into text, which goes into the box (or is sent at once, per Settings). Nothing is saved.
+  // 🎤 records the microphone; the page converts the recording to 16 kHz mono WAV and Rust has the engine chosen
+  // in Settings → Voice input (an Ollama server or Google Gemini) turn it into text, which goes into the box (or
+  // is sent at once, per Settings). Nothing is saved.
   const mic = $("mic"), voiceStatus = $("voice-status");
   const MAX_REC_SECS = 180;
   let rec = null, transcribing = false;
@@ -862,7 +863,7 @@
       input.setSelectionRange(input.value.length, input.value.length);
       if (res.auto_send && !busy) ask(input.value);
     } catch (e) {
-      toast(errText(e), true);
+      toastAction(errText(e), "Voice settings…", async () => openSettings("s-voice"), true);
     } finally {
       transcribing = false;
       voiceUi("idle");
@@ -1091,26 +1092,70 @@
     } catch (_) { /* backend busy */ }
   }
 
+  /// Show a tab of the dialog it belongs to (Settings, Profile); each dialog has its own tabs.
+  function showTab(t) {
+    if (!t) return;
+    const box = t.closest("dialog");
+    box.querySelectorAll(".tab").forEach((x) => { x.classList.toggle("active", x === t); x.setAttribute("aria-selected", String(x === t)); });
+    box.querySelectorAll(".tabpane").forEach((p) => { p.hidden = p.id !== t.dataset.tab; });
+    const body = box.querySelector(".panel-body");
+    if (body) body.scrollTop = 0; // each tab starts at its top
+    if (t.dataset.tab === "s-voice") loadVoiceModels();
+  }
+
   // ------------------------------------------------------------------ settings panel
+  // Three tabs: Chat model (the provider answering the chat, with its own temperature), Voice input (the
+  // speech-to-text service, chosen separately) and General (your name, settings files). One Save for all.
   const dlg = $("settings");
   let saved = null, draft = null, currentProv = "ollama";
+  const hostOf = (url) => String(url || "").replace(/^[a-z]+:\/\//i, "").split("/")[0];
 
   /// The chosen model: from the dropdown when the server's list is shown, else the text box.
   const currentModel = () => {
     const sel = $("f-model-select");
     return !sel.hidden && sel.value && sel.value !== "__other__" ? sel.value : $("f-model").value.trim();
   };
-  const providerPatch = () => ({
-    url: $("f-url").value.trim(), model: currentModel(),
-    use_proxy: $("f-proxy").checked, proxy_url: $("f-proxy-url").value.trim(),
-    ...($("f-key").value.trim() ? { api_key: $("f-key").value.trim() } : {}),
-  });
+  const providerPatch = () => {
+    const p = {
+      url: $("f-url").value.trim(), model: currentModel(),
+      use_proxy: $("f-proxy").checked, proxy_url: $("f-proxy-url").value.trim(),
+      ...($("f-key").value.trim() ? { api_key: $("f-key").value.trim() } : {}),
+    };
+    // A fixed temperature (shown greyed out) is the service's, not this provider's own setting.
+    const t = $("f-temp");
+    if (!t.disabled && t.value !== "" && Number.isFinite(Number(t.value))) p.temperature = Number(t.value);
+    return p;
+  };
   function stash() {
     const p = providerPatch();
     const d = { ...draft[currentProv], ...p, _key_typed: $("f-key").value };
     if (p.api_key) delete d.clear_api_key; else delete d.api_key;
     draft[currentProv] = d;
   }
+
+  /// The temperature row for a rule from Rust: {fixed, max} or {fixed, value, note}.
+  function applyTempRule(name, rule) {
+    const t = $("f-temp"), help = $("temp-help"), label = saved.providers[name].label;
+    if (rule && rule.fixed) {
+      t.disabled = true; t.value = rule.value == null ? "" : rule.value; t.placeholder = rule.value == null ? "set by the service" : "";
+      help.textContent = rule.note;
+    } else {
+      const max = (rule && rule.max) || 2;
+      t.disabled = false; t.max = max; t.placeholder = ""; t.value = draft[name].temperature;
+      help.textContent = `${label}'s own setting, from 0 to ${max}. Lower is more factual and consistent; 0.2 suits email work.`;
+    }
+  }
+  // The rule depends on the model (GPT-5, Gemini 3 …), so it is asked again when the model changes.
+  let ruleToken = 0;
+  async function refreshTempRule() {
+    const token = ++ruleToken, name = currentProv, model = currentModel();
+    let rule;
+    try { rule = await invoke("temperature_rule", { provider: name, model }); } catch (_) { return; }
+    if (token !== ruleToken || name !== currentProv) return;
+    stash();
+    applyTempRule(name, rule);
+  }
+
   function showProvider(name) {
     currentProv = name;
     const meta = saved.providers[name], d = draft[name];
@@ -1134,24 +1179,102 @@
     $("cloud-warn").hidden = meta.local;
     document.querySelectorAll(".cloud-name").forEach((n) => { n.textContent = meta.label; });
     $("test-result").textContent = ""; $("test-result").className = "test-result";
+    // Set at once (a quick switch to another provider must not carry this value over), refined for the model.
+    applyTempRule(name, d.model === meta.model ? meta.temperature_rule : null);
+    refreshTempRule();
     voiceNote();
     loadModels();
   }
 
-  /// Voice input uses the Gemini key whichever provider answers the chat: say whether there is one.
+  // ---- voice input tab
+  const vEngine = () => (document.querySelector('input[name="v-engine"]:checked') || {}).value || "gemini";
+  const setVEngine = (v) => document.querySelectorAll('input[name="v-engine"]').forEach((r) => { r.checked = r.value === v; });
+  const chatOllamaUrl = () => (currentProv === "ollama" ? $("f-url").value.trim() : draft.ollama.url) || saved.providers.ollama.default_url;
+  const voiceServer = () => $("v-ourl").value.trim() || chatOllamaUrl();
+  const currentVoiceModel = () => {
+    const sel = $("v-omodel-select");
+    return !sel.hidden && sel.value && sel.value !== "__other__" ? sel.value : $("v-omodel").value.trim();
+  };
+
+  /// Show the chosen engine's settings, where recordings go, and whether anything is missing.
   function voiceNote() {
+    const engine = vEngine(), off = engine === "off";
+    $("v-ollama").hidden = engine !== "ollama";
+    $("v-gemini").hidden = engine !== "gemini";
+    ["v-lang", "v-auto", "v-hints"].forEach((id) => { $(id).disabled = off; });
+    // Gemini transcribes with the Gemini key, whichever provider answers the chat.
     const g = saved.providers.gemini, d = draft.gemini || {};
     const typed = currentProv === "gemini" ? $("f-key").value.trim() : d.api_key;
     const hasKey = !!typed || (g.has_api_key && !d.clear_api_key);
-    const off = $("v-engine").value === "off";
-    $("v-model").placeholder = `Same as Google Gemini (${d.model || g.model})`;
+    $("v-model").placeholder = `Same as Google Gemini (${(currentProv === "gemini" ? currentModel() : d.model) || g.model})`;
     const note = $("v-key-note");
-    note.textContent = off ? "The microphone button is hidden." : hasKey ? "Uses your Google Gemini API key."
-      : "Needs a Google Gemini API key: select Google Gemini above, paste the key, then select your chat provider again and Save.";
-    note.className = "help" + (!off && !hasKey ? " warn-text" : "");
-    ["v-model", "v-lang", "v-auto", "v-hints"].forEach((id) => { $(id).disabled = off; });
+    note.textContent = hasKey ? "Uses your Google Gemini API key (Chat model tab → Google Gemini)."
+      : "Needs a Google Gemini API key: in the Chat model tab select Google Gemini, paste the key, then select your chat provider again and Save.";
+    note.className = "help block" + (hasKey ? "" : " warn-text");
+    $("v-ourl").placeholder = chatOllamaUrl();
+    const where = $("v-where");
+    if (engine === "ollama") {
+      where.className = "note";
+      where.textContent = `Each recording goes only to the Ollama server at ${hostOf(voiceServer())} to be turned into text; ` +
+        "the app doesn't save it. The text becomes your chat message.";
+    } else if (engine === "gemini") {
+      where.className = "warn";
+      where.textContent = "Cloud service: each recording goes to Google Gemini to be turned into text, with your Gemini API key, " +
+        "whichever provider answers the chat. The app doesn't save it. Check your data-classification policy before dictating about work mail.";
+    } else {
+      where.className = "note";
+      where.textContent = "Voice input is off: the microphone button is hidden from the chat.";
+    }
+    $("voice-flag").hidden = !((engine === "gemini" && !hasKey) || (engine === "ollama" && !currentVoiceModel()));
   }
-  $("v-engine").addEventListener("change", voiceNote);
+
+  // The Ollama models that take audio, from the voice server.
+  let vModelsToken = 0;
+  async function loadVoiceModels() {
+    if (vEngine() !== "ollama") return;
+    const token = ++vModelsToken, sel = $("v-omodel-select"), input = $("v-omodel"), out = $("v-oresult");
+    const want = currentVoiceModel();
+    out.textContent = "Loading the server's speech models…"; out.className = "test-result busy";
+    try {
+      const r = await invoke("voice_models", { patch: fullPatch() });
+      if (token !== vModelsToken) return;
+      if (!r.ok) throw new Error(r.error);
+      if (!r.models.length) {
+        sel.hidden = true; input.hidden = false; input.value = want;
+        out.textContent = `Connected to ${hostOf(r.url)}, but none of its models takes audio. Ask whoever runs the server to pull ` +
+          "one (for example gemma4:e2b), or type the model name.";
+        out.className = "test-result bad";
+        return;
+      }
+      sel.replaceChildren(...r.models.map((m) => new Option((r.labels && r.labels[m]) || m, m)));
+      if (want && !r.models.includes(want)) sel.prepend(new Option(`${want} (not on this server)`, want));
+      sel.append(new Option("Other… (type a name)", "__other__"));
+      sel.value = want || r.models[0]; // none chosen yet: the first model that takes audio
+      sel.hidden = false; input.hidden = true; input.value = sel.value;
+      const ok = r.models.includes(sel.value), n = r.models.length;
+      out.className = "test-result " + (ok ? "ok" : "bad");
+      out.textContent = ok ? `Connected · ${n} model${n > 1 ? "s" : ""} on ${hostOf(r.url)} can turn speech into text.`
+        : `"${sel.value}" isn't on this server. Pick one from the list.`;
+    } catch (e) {
+      if (token !== vModelsToken) return;
+      sel.hidden = true; input.hidden = false; input.value = want;
+      out.textContent = `Couldn't load the list from ${hostOf(voiceServer())} (${errText(e)}). Type the model name.`;
+      out.className = "test-result bad";
+    } finally {
+      if (token === vModelsToken) voiceNote();
+    }
+  }
+  document.querySelectorAll('input[name="v-engine"]').forEach((r) => r.addEventListener("change", () => { voiceNote(); loadVoiceModels(); }));
+  $("v-omodel-select").addEventListener("change", (e) => {
+    const other = e.target.value === "__other__";
+    $("v-omodel").hidden = !other;
+    if (other) { $("v-omodel").value = ""; $("v-omodel").focus(); } else { $("v-omodel").value = e.target.value; }
+    voiceNote();
+  });
+  $("v-omodel").addEventListener("input", voiceNote);
+  $("v-ourl").addEventListener("change", loadVoiceModels);
+  $("v-ourl").addEventListener("input", voiceNote);
+  $("v-orefresh").addEventListener("click", loadVoiceModels);
   $("f-key").addEventListener("input", voiceNote);
 
   // Fill the model dropdown from the provider's server (Ollama /api/tags, Gemini/Kimi /models).
@@ -1178,14 +1301,18 @@
       sel.hidden = true; input.hidden = false; input.value = want || "";
       out.textContent = `Couldn't load the model list (${errText(e)}). Type the model name.`; out.className = "test-result bad";
     }
+    refreshTempRule();
   }
   $("f-model-select").addEventListener("change", (e) => {
     const other = e.target.value === "__other__";
     $("f-model").hidden = !other;
     if (other) { $("f-model").value = ""; $("f-model").focus(); } else { $("f-model").value = e.target.value; }
+    refreshTempRule();
+    voiceNote();
   });
+  $("f-model").addEventListener("change", refreshTempRule);
   // Reload the list when anything that decides which server we talk to changes.
-  ["f-url", "f-proxy-url", "f-key"].forEach((id) => $(id).addEventListener("change", () => { stash(); loadModels(); }));
+  ["f-url", "f-proxy-url", "f-key"].forEach((id) => $(id).addEventListener("change", () => { stash(); loadModels(); voiceNote(); }));
   $("f-proxy").addEventListener("change", () => { stash(); loadModels(); });
   function render() {
     const order = saved.order || Object.keys(saved.providers);
@@ -1197,10 +1324,13 @@
       return lab;
     }));
     $("f-ctx").value = saved.num_ctx; $("f-think").value = saved.think || "";
-    $("f-temp").value = saved.temperature; $("f-user").value = saved.user_name || "";
+    $("f-user").value = saved.user_name || "";
     $("config-file").textContent = saved.config_file; $("config-file").title = saved.config_file;
+    $("settings-msg").textContent = "";
     const v = saved.voice || {};
-    $("v-engine").value = v.engine || "gemini"; $("v-model").value = v.model || ""; $("v-lang").value = v.language || "auto";
+    setVEngine(v.engine || "gemini"); $("v-model").value = v.model || ""; $("v-lang").value = v.language || "auto";
+    $("v-ourl").value = v.ollama_url || ""; $("v-omodel").value = v.ollama_model || "";
+    $("v-omodel-select").hidden = true; $("v-omodel").hidden = false; $("v-oresult").textContent = "";
     $("v-auto").checked = !!v.auto_send; $("v-hints").checked = v.name_hints !== false;
     showProvider(currentProv);
     if (saved.load_error) { $("test-result").textContent = saved.load_error; $("test-result").className = "test-result bad"; }
@@ -1209,23 +1339,27 @@
     stash();
     const providers = {};
     for (const [name, d] of Object.entries(draft)) { const { _key_typed, ...rest } = d; providers[name] = rest; }
-    return { provider: currentProv, providers, temperature: Number($("f-temp").value || 0.2),
+    return { provider: currentProv, providers,
              num_ctx: Number($("f-ctx").value || 16384), think: $("f-think").value, user_name: $("f-user").value.trim(),
-             voice: { engine: $("v-engine").value, model: $("v-model").value.trim(), language: $("v-lang").value,
+             voice: { engine: vEngine(), model: $("v-model").value.trim(), ollama_url: $("v-ourl").value.trim(),
+                      ollama_model: currentVoiceModel(), language: $("v-lang").value,
                       auto_send: $("v-auto").checked, name_hints: $("v-hints").checked } };
   }
-  async function openSettings() {
+  /// Open Settings on a tab ("s-chat", "s-voice" or "s-general").
+  async function openSettings(tab) {
     try { saved = await invoke("get_settings"); } catch (e) { toast("Could not load settings: " + errText(e), true); return; }
     currentProv = saved.provider;
-    draft = Object.fromEntries(Object.entries(saved.providers).map(([n, p]) => [n, { url: p.url, model: p.model, use_proxy: p.use_proxy, proxy_url: p.proxy_url || "" }]));
+    draft = Object.fromEntries(Object.entries(saved.providers).map(([n, p]) =>
+      [n, { url: p.url, model: p.model, use_proxy: p.use_proxy, proxy_url: p.proxy_url || "", temperature: p.temperature }]));
     render();
+    showTab(dlg.querySelector(`.tab[data-tab="${typeof tab === "string" ? tab : "s-chat"}"]`));
     dlg.showModal();
   }
-  $("open-settings").addEventListener("click", openSettings);
+  $("open-settings").addEventListener("click", () => openSettings());
   $("close-settings").addEventListener("click", () => dlg.close());
   $("cancel-settings").addEventListener("click", () => dlg.close());
   $("f-proxy").addEventListener("change", () => { $("f-proxy-url").disabled = !$("f-proxy").checked; });
-  $("url-default").addEventListener("click", () => { $("f-url").value = saved.providers[currentProv].default_url; stash(); loadModels(); });
+  $("url-default").addEventListener("click", () => { $("f-url").value = saved.providers[currentProv].default_url; stash(); loadModels(); voiceNote(); });
   $("key-clear").addEventListener("click", () => {
     draft[currentProv].clear_api_key = true; $("f-key").value = ""; stash(); showProvider(currentProv);
     $("test-result").textContent = "The key will be deleted when you save."; $("test-result").className = "test-result";
@@ -1234,9 +1368,13 @@
   $("settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const b = $("save-settings"); b.disabled = true;
+    $("settings-msg").textContent = "";
     try { saved = await invoke("save_settings", { patch: fullPatch() }); dlg.close(); health(); applyVoice(saved); }
-    catch (err) { $("test-result").textContent = errText(err); $("test-result").className = "test-result bad"; }
-    finally { b.disabled = false; }
+    catch (err) {
+      const msg = errText(err);
+      $("settings-msg").textContent = msg; // in the footer, seen from every tab
+      if (/^voice|voice input/i.test(msg)) showTab(dlg.querySelector('.tab[data-tab="s-voice"]'));
+    } finally { b.disabled = false; }
   });
 
   // ------------------------------------------------------------------ settings files (import / export)
@@ -1250,7 +1388,7 @@
     const keys = r.api_keys ? ` (${r.api_keys} API key${r.api_keys > 1 ? "s" : ""})` : "";
     toast(`Imported ${parts}${keys}.${(r.notes || []).length ? " " + r.notes.join(" ") : ""}`);
     try { profileCache = await invoke("get_profile"); } catch (_) { /* ignore */ }
-    if (dlg.open) { dlg.close(); openSettings(); }
+    if (dlg.open) { const tab = dlg.querySelector(".tab.active").dataset.tab; dlg.close(); openSettings(tab); }
     if (pdlg.open) fillProfile(profileCache);
     health();
     invoke("get_settings").then(applyVoice).catch(() => {});
@@ -1340,7 +1478,7 @@
     const b = $("pf-autofill");
     const llmOk = !!(llmInfo && llmInfo.ok && llmInfo.model_installed);
     b.disabled = autofillBusy || !llmOk || !mailOk;
-    b.title = autofillBusy ? "Working…" : !llmOk ? "Connect an LLM first (LLM settings): the button works only when one is connected."
+    b.title = autofillBusy ? "Working…" : !llmOk ? "Connect an LLM first (Settings → Chat model): the button works only when one is connected."
       : !mailOk ? "The mailbox is not connected." : "Suggest these fields from your recent emails";
   }
   $("pf-autofill").addEventListener("click", async () => {
@@ -1403,10 +1541,7 @@
     } catch (e) { $("pl-status").textContent = errText(e); }
   }
 
-  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
-    document.querySelectorAll(".tabpane").forEach((p) => { p.hidden = p.id !== t.dataset.tab; });
-  }));
+  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showTab(t)));
   $("open-profile").addEventListener("click", async () => {
     try { profileCache = await invoke("get_profile"); } catch (e) { toast(errText(e), true); return; }
     fillProfile(profileCache); $("profile-msg").textContent = "";

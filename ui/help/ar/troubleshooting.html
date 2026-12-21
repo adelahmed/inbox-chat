@@ -63,7 +63,7 @@
 <p>لا يدعم التطبيق <span class="en">Exchange Online (Microsoft 365)</span>، فاستخدم معه Outlook الكلاسيكي.</p>
 
 <h2>نموذج الذكاء الاصطناعي</h2>
-<h3>ضوء LLM أحمر</h3>
+<h3 id="llm-light">ضوء LLM أحمر</h3>
 <ul>
   <li><b>Ollama:</b> تأكد أن Ollama يعمل على ذلك الجهاز، وأن العنوان في الإعدادات صحيح (الافتراضي <code>http://localhost:11434</code>)،
     وأن النموذج منزَّل (الأمر <code>ollama list</code>). وإذا كان Ollama على جهاز آخر فيجب إعداده لقبول الاتصالات من الشبكة.</li>
@@ -99,7 +99,7 @@
 
 <h2>الإدخال الصوتي</h2>
 <h3 id="microphone">لا يستطيع التطبيق استخدام الميكروفون</h3>
-<p>افتح <span class="ui">Settings → Check the microphone…</span>، ويعرضه التطبيق أيضاً عند تعذّر التسجيل. يفحص خطوة بخطوة:</p>
+<p>افتح <span class="ui">Settings → Voice input → Check the microphone…</span>، ويعرضه التطبيق أيضاً عند تعذّر التسجيل. يفحص خطوة بخطوة:</p>
 <ol>
   <li><b>إعدادات الخصوصية في Windows:</b> يجب تفعيل <b>الوصول إلى الميكروفون</b> و<b>السماح لتطبيقات سطح المكتب بالوصول إلى الميكروفون</b>.
     ويخبرك الفحص أيضاً إذا أوقفت جهتك الميكروفون بسياسة، ولا يغيّر ذلك إلا فريق تقنية المعلومات. وقد لا يظهر اسم
@@ -117,15 +117,31 @@
 <h3>رسالة «<span class="en">No sound reached the microphone</span>» أو «<span class="en">No microphone found</span>»</h3>
 <p>تأكد أن الميكروفون أو سماعة الرأس متصلة وغير مكتومة، وأن Windows يستخدمها: <b>الإعدادات ← النظام ← الصوت ← الإدخال</b>. وأثناء حديثك
   يجب أن تتحرك الحلقة حول زر <span class="ui">🎤</span> الأحمر مع صوتك.</p>
-<h3>رسالة «<span class="en">Voice input uses Google Gemini … Add a Gemini API key</span>»</h3>
-<p>يحتاج الإدخال الصوتي إلى مفتاح API لـ <span class="en">Google Gemini</span> حتى لو كان مزوّد آخر يجيب في المحادثة: راجع
-  <a href="config.html#voice">الإدخال الصوتي</a>. ولرسائل مثل <span class="en">API key rejected</span> أو <span class="en">Cannot reach Google
+<p>عندما يتعذّر تحويل تسجيل إلى نص، تعرض الرسالة زر <span class="ui">Voice settings…</span> الذي يفتح تبويب
+  <span class="ui">Voice input</span>.</p>
+<h3>رسالة «<span class="en">Voice input is set to use Google Gemini, which needs a Gemini API key</span>»</h3>
+<p>أضف مفتاح API لـ <span class="en">Google Gemini</span> في تبويب <span class="ui">Chat model</span> حتى لو كان مزوّد آخر يجيب في المحادثة، أو
+  اختر <span class="en">Ollama</span> في <span class="ui">Voice input</span>: راجع <a href="config.html#voice">الإدخال الصوتي</a>. ولرسائل مثل <span class="en">API key rejected</span> أو <span class="en">Cannot reach Google
   Gemini</span> أسباب ضوء LLM الأحمر نفسها (المفتاح، والرصيد، والوسيط).</p>
+<h3>الإدخال الصوتي مع Ollama لا يعمل</h3>
+<ul>
+  <li><b>«<span class="en">Choose the Ollama model that turns speech into text</span>»:</b> لم تختر نموذجاً بعد. اختره من
+    <span class="ui">Voice input → Model</span>.</li>
+  <li><b>قائمة النماذج فارغة</b> («<span class="en">none of its models takes audio</span>»): ليس على الخادم نموذج يقبل الصوت. اطلب ممن يدير الخادم
+    تنزيل نموذج، مثل <code>ollama pull gemma4:e2b</code>.</li>
+  <li><b>«<span class="en">The Ollama server has no model …</span>»:</b> النموذج المختار غير موجود على ذلك الخادم (أو لم يعد موجوداً). اختر نموذجاً آخر من القائمة.</li>
+  <li><b>«<span class="en">This Ollama server can't turn speech into text</span>»:</b> يعمل على الخادم إصدار من Ollama لا يحوّل الكلام إلى نص.
+    حدّث Ollama على الخادم، أو اختر <span class="en">Google Gemini</span>.</li>
+  <li><b>«<span class="en">… couldn't turn the recording into text</span>»:</b> النموذج لا يقبل الصوت. اختر نموذجاً من القائمة، فهي لا تعرض إلا النماذج التي تقبله.</li>
+  <li><b>«<span class="en">Cannot reach Ollama</span>»:</b> افحص ما تفحصه للمحادثة (<a href="#llm-light">ضوء LLM الأحمر</a>)، مع الخادم الظاهر في
+    <span class="ui">Voice input → Server</span>.</li>
+  <li><b>التسجيل الطويل بطيء:</b> يحوّل Ollama أجزاءً من 30 ثانية واحداً بعد الآخر، وعلى خادم مشغول تصلك التسجيلات القصيرة أسرع.</li>
+</ul>
 <h3>تظهر بعض الكلمات بشكل خاطئ</h3>
 <ul>
   <li>تحدّث قريباً من الميكروفون وفي مكان هادئ. ينتظر النص في المربع، فيمكنك تصحيحه قبل إرساله.</li>
   <li>إذا كنت نادراً ما تمزج بين اللغتين فاختر <span class="en">Mostly Arabic</span> أو <span class="en">Mostly English</span> في
-    <span class="ui">I speak</span> بالإعدادات.</li>
+    <span class="ui">Settings → Voice input → I speak</span>.</li>
   <li>يأخذ التطبيق إملاء الأسماء من بريدك: أبقِ <span class="ui">Spell names right</span> مفعّلاً، واستخدم <span class="ui">Learn now</span> في
     الملف الشخصي لإضافة من راسلتهم مؤخراً.</li>
 </ul>

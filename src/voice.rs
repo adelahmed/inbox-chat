@@ -1,10 +1,15 @@
 //! Voice input: what the user says in the chat panel becomes the text of a chat message.
 //!
-//! The page records the microphone and converts it to 16 kHz mono 16-bit WAV; Google Gemini turns that
-//! into text (Arabic, English, or both mixed in one sentence) through its OpenAI-compatible endpoint, with
-//! the Gemini provider's API key, URL and proxy — whichever provider answers the chat. The recording is
-//! held in memory for that one request and never saved; only the transcript is kept, as the message the
-//! user sends.
+//! The page records the microphone and converts it to 16 kHz mono 16-bit WAV, which the engine chosen in
+//! Settings turns into text (Arabic, English, or both mixed in one sentence), whichever provider answers
+//! the chat:
+//! - **Ollama**: a model that takes audio (capability "audio", e.g. Gemma 4) on the Ollama provider's
+//!   server, or on a server set for voice input, through Ollama's OpenAI-compatible
+//!   /v1/audio/transcriptions. The recording stays on that server.
+//! - **Google Gemini**: its OpenAI-compatible chat endpoint with the recording as `input_audio`, with the
+//!   Gemini provider's API key, URL and proxy.
+//! The recording is held in memory for that one request and never saved; only the transcript is kept, as
+//! the message the user sends.
 
 use crate::llm::Backend;
 use crate::settings::Config;
@@ -160,25 +165,70 @@ pub fn clean(raw: &str) -> String {
     t
 }
 
-/// Turn a WAV recording into text with Gemini, using the voice and Gemini settings in `cfg`.
+/// Turn a WAV recording into text with the engine chosen in Settings (`cfg.voice`).
 pub fn transcribe(cfg: &Config, wav: &[u8], hints: &[String]) -> Result<Transcript, String> {
-    use base64::Engine;
-    if cfg.voice.engine != "gemini" {
+    let engine = cfg.voice.engine.as_str();
+    if !matches!(engine, "gemini" | "ollama") {
         return Err("Voice input is turned off. Turn it on in Settings → Voice input.".into());
     }
     let w = parse_wav(wav)?;
     check(&w)?;
+    let raw = if engine == "ollama" { with_ollama(cfg, wav, hints)? } else { with_gemini(cfg, wav, hints)? };
+    Ok(Transcript { text: clean(&raw), secs: w.secs })
+}
+
+fn with_gemini(cfg: &Config, wav: &[u8], hints: &[String]) -> Result<String, String> {
+    use base64::Engine;
     if cfg.providers["gemini"].api_key.is_empty() {
-        return Err("Voice input uses Google Gemini to turn speech into text. Add a Gemini API key in Settings \
-                    (select Google Gemini, paste the key, then select your chat provider again and Save).".into());
+        return Err("Voice input is set to use Google Gemini, which needs a Gemini API key. Add one under Settings → \
+                    Chat model → Google Gemini (then select your chat provider again and Save), or choose Ollama \
+                    under Settings → Voice input.".into());
     }
     let mut gem = cfg.clone();
     gem.provider = "gemini".into();
     gem.providers.get_mut("gemini").expect("all providers present").model = cfg.voice_model();
     let backend = Backend::new(&gem).map_err(|e| e.0)?;
     let audio = base64::engine::general_purpose::STANDARD.encode(wav);
-    let raw = backend.complete_audio(&instruction(&cfg.voice.language, hints), PROMPT, &audio).map_err(|e| e.0)?;
-    Ok(Transcript { text: clean(&raw), secs: w.secs })
+    backend.complete_audio(&instruction(&cfg.voice.language, hints), PROMPT, &audio).map_err(|e| e.0)
+}
+
+/// Settings for talking to the Ollama server that transcribes, with `model`.
+pub fn ollama_cfg(cfg: &Config, model: &str) -> Config {
+    let mut o = cfg.clone();
+    o.provider = "ollama".into();
+    let p = o.providers.get_mut("ollama").expect("all providers present");
+    p.url = cfg.voice_ollama_url();
+    p.model = model.to_string();
+    o
+}
+
+fn with_ollama(cfg: &Config, wav: &[u8], hints: &[String]) -> Result<String, String> {
+    let model = cfg.voice_model();
+    if model.is_empty() {
+        return Err("Choose the Ollama model that turns speech into text: Settings → Voice input → Model (the list \
+                    shows the server's models that take audio, such as gemma4:e2b).".into());
+    }
+    let backend = Backend::new(&ollama_cfg(cfg, &model)).map_err(|e| e.0)?;
+    let language = matches!(cfg.voice.language.as_str(), "ar" | "en").then_some(cfg.voice.language.as_str());
+    backend.transcribe_wav(wav, language, &instruction(&cfg.voice.language, hints))
+        .map_err(|e| ollama_error(&e.0, &model))
+}
+
+/// Ollama's answer in words the user can act on.
+fn ollama_error(e: &str, model: &str) -> String {
+    let lower = e.to_lowercase();
+    if e.contains("HTTP 404") && lower.contains("not found") && lower.contains(&model.to_lowercase()) {
+        format!("The Ollama server has no model \"{model}\". Choose another in Settings → Voice input, or ask whoever \
+                 runs the server to pull it. ({e})")
+    } else if e.contains("HTTP 404") || e.contains("HTTP 405") {
+        format!("This Ollama server can't turn speech into text (it has no /v1/audio/transcriptions): it may be an \
+                 older version of Ollama. Update Ollama on the server, or choose Google Gemini in Settings → Voice input. ({e})")
+    } else if e.contains("HTTP 400") {
+        format!("\"{model}\" couldn't turn the recording into text. Choose a model that takes audio (the list in \
+                 Settings → Voice input shows them). ({e})")
+    } else {
+        e.to_string()
+    }
 }
 
 /// A 16-bit PCM WAV file (tests and the self-test).
@@ -334,6 +384,104 @@ mod tests {
         assert!(!body["messages"][0]["content"].as_str().unwrap().contains("spell it exactly"), "no hints, no hint line");
     }
 
+    /// A fake Ollama server: records each request (path, Content-Type, Authorization, body bytes) and
+    /// answers `reply` with HTTP `code`.
+    #[allow(clippy::type_complexity)]
+    fn fake_ollama(code: u16, reply: Value) -> (String, Arc<Mutex<Vec<(String, String, Option<String>, Vec<u8>)>>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
+        let seen: Arc<Mutex<Vec<(String, String, Option<String>, Vec<u8>)>>> = Arc::default();
+        let s = seen.clone();
+        std::thread::spawn(move || {
+            for mut req in server.incoming_requests() {
+                let mut body = Vec::new();
+                let _ = req.as_reader().read_to_end(&mut body);
+                let header = |name: &'static str| req.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.to_string());
+                let (ct, auth) = (header("Content-Type").unwrap_or_default(), header("Authorization"));
+                s.lock().unwrap().push((req.url().to_string(), ct, auth, body));
+                let _ = req.respond(tiny_http::Response::from_string(reply.to_string()).with_status_code(code));
+            }
+        });
+        (url, seen)
+    }
+
+    /// Voice input with Ollama on `url` (as the voice server; the chat's Ollama server is elsewhere) and `model`.
+    fn ollama_settings(url: &str, model: &str) -> Config {
+        let s = Settings::load(Arc::new(Store::in_memory()));
+        s.preview(&json!({"provider": "anthropic", "voice": {"engine": "ollama", "ollama_model": model, "ollama_url": url},
+                          "providers": {"ollama": {"url": "http://chat-server.invalid:11434", "use_proxy": false},
+                                        "gemini": {"clear_api_key": true}}})).unwrap()
+    }
+
+    /// The text fields of a multipart form, by name.
+    fn form_fields(body: &[u8]) -> std::collections::BTreeMap<String, String> {
+        let text = String::from_utf8_lossy(body);
+        text.split("Content-Disposition: form-data; name=\"").skip(1).filter(|part| !part.starts_with("file\""))
+            .filter_map(|part| {
+                let (name, rest) = part.split_once('"')?;
+                let value = rest.strip_prefix("\r\n\r\n")?.split("\r\n--").next()?;
+                Some((name.to_string(), value.to_string()))
+            }).collect()
+    }
+
+    #[test]
+    fn transcribes_with_ollama() {
+        let (url, seen) = fake_ollama(200, json!({"text": "  أرسل رد على أم 3\nوقل له the meeting is on Thursday "}));
+        let mut cfg = ollama_settings(&url, "gemma4:e2b");
+        cfg.voice.language = "ar".into();
+        let wav = tone(1.5, 0.3);
+        let t = transcribe(&cfg, &wav, &["منى الخطيب".into()]).unwrap();
+        assert_eq!(t.text, "أرسل رد على m3 وقل له the meeting is on Thursday", "cleaned like Gemini's");
+        assert!((t.secs - 1.5).abs() < 0.01);
+
+        let (path, ct, auth, body) = seen.lock().unwrap().remove(0);
+        assert_eq!(path, "/v1/audio/transcriptions", "on the voice server, not the chat's");
+        assert!(ct.starts_with("multipart/form-data; boundary="), "{ct}");
+        assert_eq!(auth, None, "no key goes to Ollama");
+        let f = form_fields(&body);
+        assert_eq!((f["model"].as_str(), f["language"].as_str(), f["response_format"].as_str()), ("gemma4:e2b", "ar", "json"));
+        assert!(f["prompt"].contains("mostly speaks Arabic") && f["prompt"].contains("منى الخطيب"), "guidance and names");
+        assert!(body.windows(wav.len()).any(|w| w == wav.as_slice()), "the recording, unchanged");
+        assert!(String::from_utf8_lossy(&body).contains("filename=\"speech.wav\"\r\nContent-Type: audio/wav"));
+
+        // Arabic and English mixed: the model detects the language. Works without any Gemini key.
+        cfg.voice.language = "auto".into();
+        transcribe(&cfg, &wav, &[]).unwrap();
+        let f = form_fields(&seen.lock().unwrap().remove(0).3);
+        assert!(!f.contains_key("language"), "{f:?}");
+        assert!(!f["prompt"].contains("spell it exactly"), "no hints, no hint line");
+
+        // With no voice server set, the Ollama provider's server.
+        let mut cfg = ollama_settings("", "gemma4:e2b");
+        cfg.providers.get_mut("ollama").unwrap().url = url.clone();
+        transcribe(&cfg, &wav, &[]).unwrap();
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ollama_transcription_errors() {
+        let wav = tone(1.0, 0.3);
+        // No model chosen: nothing is sent.
+        let (url, seen) = fake_ollama(200, json!({"text": "x"}));
+        assert!(transcribe(&ollama_settings(&url, ""), &wav, &[]).unwrap_err().contains("Choose the Ollama model"));
+        assert!(seen.lock().unwrap().is_empty());
+
+        let cases = [
+            (404, json!({"error": {"message": "model \"gemma9\" not found, try pulling it first", "type": "not_found_error"}}), "has no model \"gemma9\""),
+            (404, json!({"error": "404 page not found"}), "older version of Ollama"),
+            (400, json!({"error": {"message": "model does not support audio", "type": "invalid_request_error"}}), "Choose a model that takes audio"),
+            (200, json!({"segments": []}), "no transcript"),
+        ];
+        for (code, reply, expect) in cases {
+            let (url, _) = fake_ollama(code, reply);
+            let err = transcribe(&ollama_settings(&url, "gemma9"), &wav, &[]).unwrap_err();
+            assert!(err.contains(expect), "{code}: {err}");
+        }
+        // A server that isn't there.
+        let err = transcribe(&ollama_settings("http://127.0.0.1:9", "gemma4:e2b"), &wav, &[]).unwrap_err();
+        assert!(err.contains("Cannot reach Ollama"), "{err}");
+    }
+
     #[test]
     fn transcription_errors() {
         let wav = tone(1.0, 0.3);
@@ -343,7 +491,7 @@ mod tests {
 
         // Nothing is sent without a key, when turned off, or for a silent recording.
         let (url, seen2) = fake_gemini(200, json!({}));
-        assert!(transcribe(&settings_with(&url, ""), &wav, &[]).unwrap_err().contains("Add a Gemini API key"));
+        assert!(transcribe(&settings_with(&url, ""), &wav, &[]).unwrap_err().contains("needs a Gemini API key"));
         let mut off = settings_with(&url, "k");
         off.voice.engine = "off".into();
         assert!(transcribe(&off, &wav, &[]).unwrap_err().contains("turned off"));

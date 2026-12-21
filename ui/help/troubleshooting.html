@@ -63,7 +63,7 @@
 <p>Exchange Online (Microsoft 365) is not supported: use classic Outlook there.</p>
 
 <h2>AI model</h2>
-<h3>The LLM light is red</h3>
+<h3 id="llm-light">The LLM light is red</h3>
 <ul>
   <li><b>Ollama:</b> check that Ollama is running on that computer, that the address in Settings is right (default
     <code>http://localhost:11434</code>) and that the model is downloaded (<code>ollama list</code>). Another PC's Ollama must be set up to
@@ -99,7 +99,7 @@
 
 <h2>Voice input</h2>
 <h3 id="microphone">The app can't use the microphone</h3>
-<p>Open <span class="ui">Settings → Check the microphone…</span> (also offered when recording fails). It checks, step by step:</p>
+<p>Open <span class="ui">Settings → Voice input → Check the microphone…</span> (also offered when recording fails). It checks, step by step:</p>
 <ol>
   <li><b>Windows privacy settings:</b> <b>Microphone access</b> and <b>Let desktop apps access your microphone</b> must be on. The check also
     tells you when your organisation has turned the microphone off by policy; only IT can change that. Inbox Chat may not appear by name
@@ -116,13 +116,30 @@
 <h3>“No sound reached the microphone” or “No microphone found”</h3>
 <p>Check that the microphone or headset is connected and not muted, and that Windows uses it: <b>Settings → System → Sound → Input</b>.
   While you speak, the ring around the red <span class="ui">🎤</span> button should move with your voice.</p>
-<h3>“Voice input uses Google Gemini … Add a Gemini API key”</h3>
-<p>Voice input needs a Google Gemini API key, even when another provider answers the chat: see <a href="config.html#voice">Voice input</a>.
-  Messages such as <i>API key rejected</i> or <i>Cannot reach Google Gemini</i> have the same causes as a red LLM light (key, credit, proxy).</p>
+<p>When a recording can't be turned into text, the message offers <span class="ui">Voice settings…</span>, which opens the
+  <span class="ui">Voice input</span> tab.</p>
+<h3>“Voice input is set to use Google Gemini, which needs a Gemini API key”</h3>
+<p>Add a Google Gemini API key on the <span class="ui">Chat model</span> tab, even when another provider answers the chat, or choose
+  <i>Ollama</i> under <span class="ui">Voice input</span>: see <a href="config.html#voice">Voice input</a>. Messages such as <i>API key
+  rejected</i> or <i>Cannot reach Google Gemini</i> have the same causes as a red LLM light (key, credit, proxy).</p>
+<h3>Voice input with Ollama doesn't work</h3>
+<ul>
+  <li><b>“Choose the Ollama model that turns speech into text”:</b> no model is chosen. Pick one under <span class="ui">Voice input → Model</span>.</li>
+  <li><b>The model list is empty</b> (“none of its models takes audio”): the server has no model that accepts sound. Ask whoever runs it to
+    download one, for example <code>ollama pull gemma4:e2b</code>.</li>
+  <li><b>“The Ollama server has no model …”:</b> the chosen model isn't on that server (any more). Choose another from the list.</li>
+  <li><b>“This Ollama server can't turn speech into text”:</b> the server runs a version of Ollama without speech-to-text. Update Ollama on
+    the server, or choose Google Gemini.</li>
+  <li><b>“… couldn't turn the recording into text”:</b> the model doesn't accept sound. Choose one from the list, which shows only models
+    that do.</li>
+  <li><b>“Cannot reach Ollama”:</b> the same checks as for the chat (<a href="#llm-light">red LLM light</a>), with the server shown under
+    <span class="ui">Voice input → Server</span>.</li>
+  <li><b>A long recording is slow:</b> Ollama transcribes 30-second pieces one after another; on a busy server, shorter recordings come back sooner.</li>
+</ul>
 <h3>Some words come out wrong</h3>
 <ul>
   <li>Speak close to the microphone, somewhere quiet. The text waits in the box, so you can correct it before you send it.</li>
-  <li>If you rarely mix languages, choose <i>Mostly Arabic</i> or <i>Mostly English</i> under <span class="ui">I speak</span> in Settings.</li>
+  <li>If you rarely mix languages, choose <i>Mostly Arabic</i> or <i>Mostly English</i> under <span class="ui">Settings → Voice input → I speak</span>.</li>
   <li>Names are spelled from your mail: keep <span class="ui">Spell names right</span> on, and use <span class="ui">Learn now</span> in Profile to
     add people you wrote to recently.</li>
 </ul>

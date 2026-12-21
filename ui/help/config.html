@@ -18,7 +18,7 @@
 </nav>
 <main>
 <h1>Configuration guide</h1>
-<p class="lead">Three windows hold all the options: <b>Mailbox</b> for where your mail comes from, <b>Settings</b> for the AI model, and
+<p class="lead">Three windows hold all the options: <b>Mailbox</b> for where your mail comes from, <b>Settings</b> for the AI model and voice input, and
   <b>Profile</b> for who you are and how you write. Changes apply to your next request; there is no need to restart.</p>
 
 <div class="toc"><b>On this page</b>
@@ -79,15 +79,15 @@
 </ul>
 
 <h2 id="llm">2. Choosing the AI model</h2>
-<p>Open <span class="ui">Settings</span> and pick a provider at the top. Each one remembers its own address, key and model, so you can
-  switch back and forth.</p>
+<p>Open <span class="ui">Settings</span> and, on the <span class="ui">Chat model</span> tab, pick a provider at the top. Each one remembers
+  its own address, key, model and temperature, so you can switch back and forth.</p>
 <table>
   <tr><th>Provider</th><th>Runs</th><th>Default address</th><th>Default model</th></tr>
   <tr><td><b>Ollama</b></td><td>this PC or your network</td><td><code>http://localhost:11434</code></td><td><code>qwen3:8b</code></td></tr>
   <tr><td><b>OpenAI ChatGPT</b></td><td>cloud</td><td><code>https://api.openai.com/v1</code></td><td><code>gpt-5.1</code></td></tr>
   <tr><td><b>Anthropic Claude</b></td><td>cloud</td><td><code>https://api.anthropic.com/v1</code></td><td><code>claude-opus-5-5</code></td></tr>
   <tr><td><b>Google Gemini</b></td><td>cloud</td><td class="wrap"><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td><td><code>gemini-2.5-flash</code></td></tr>
-  <tr><td><b>Moonshot Kimi</b></td><td>cloud</td><td><code>https://api.moonshot.ai/v1</code></td><td><code>kimi-k2-0905-preview</code></td></tr>
+  <tr><td><b>Moonshot Kimi</b></td><td>cloud</td><td><code>https://api.moonshot.ai/v1</code></td><td><code>kimi-k3</code></td></tr>
 </table>
 <div class="callout warn"><span class="t">Cloud means your mail leaves your network.</span>
   With a cloud provider, the emails the assistant reads to answer you, and each email you open while automatic suggestions are on,
@@ -127,28 +127,55 @@
     (default 16384). Larger values let it read longer threads but need more memory and time.</td></tr>
   <tr><td><b>Reasoning</b><br><span class="muted">Ollama only</span></td><td class="wrap">For models that “think” before answering:
     <i>Off</i> is faster, <i>On</i> can be more careful, <i>Model default</i> leaves it to the model.</td></tr>
-  <tr><td><b>Temperature</b></td><td class="wrap">Lower is more factual and consistent; 0.2 suits email work. Claude and OpenAI's GPT-5 and o-series
-    models use their own fixed setting.</td></tr>
-  <tr><td><b>Your name</b></td><td class="wrap">So the assistant writes from your point of view.</td></tr>
+  <tr><td><b>Temperature</b></td><td class="wrap">Each provider keeps its own (default 0.2). Lower is more factual and consistent; 0.2 suits
+    email work. The range follows the service: 0 to 2 for Ollama, OpenAI and Gemini, 0 to 1 for Kimi. The field is greyed out, with the
+    reason under it, when the service or model sets the temperature itself: Claude; Moonshot Kimi (its current models accept only 1);
+    OpenAI's GPT-5 and o-series; Gemini 3 and later. The app then sends none.</td></tr>
 </table>
+<p><span class="ui">Settings → General</span> holds <b>Your name</b>, so the assistant writes from your point of view, and the settings files
+  (<a href="#files">section 10</a>).</p>
 
 <h2 id="voice">6. Voice input</h2>
 <p>The <span class="ui">🎤</span> button in the chat turns what you say into text (see <a href="guide.html#voice">Speaking instead of typing</a>).
-  Google Gemini does the transcription, so it needs a <b>Gemini API key</b> even if another provider answers the chat. To add one while you
-  chat with another provider: in Settings select <span class="ui">Google Gemini</span>, paste the key, select your chat provider again and save.</p>
+  On the <span class="ui">Settings → Voice input</span> tab you choose who does the transcription, separately from the chat model:</p>
+<table>
+  <tr><th>Speech to text</th><th>Runs</th><th>Needs</th></tr>
+  <tr><td><b>Ollama</b></td><td>this PC or your network</td><td class="wrap">An Ollama server with a model that takes audio, for example
+    <code>gemma4:e2b</code> (<code>ollama pull gemma4:e2b</code>). No API key: the recording stays on that server.</td></tr>
+  <tr><td><b>Google Gemini</b></td><td>cloud</td><td class="wrap">A Gemini API key, even when another provider answers the chat. This is the
+    default.</td></tr>
+  <tr><td><b>Off</b></td><td>—</td><td class="wrap">Hides the microphone button.</td></tr>
+</table>
+<h3 id="voice-ollama">With Ollama</h3>
+<ol class="steps">
+  <li>On the <span class="ui">Voice input</span> tab, select <span class="ui">Ollama</span>.</li>
+  <li><b>Server</b> Leave it empty to use the Ollama server of the <span class="ui">Chat model</span> tab (its address shows in grey), or
+    type another, e.g. <code>http://gpu-server:11434</code>.</li>
+  <li><b>Model</b> The list shows only the server's models that take audio (Ollama lists <i>audio</i> among their capabilities) and picks
+    the first one; embedding models are left out. <span class="ui">⟳ Refresh</span> reloads the list. Save.</li>
+</ol>
+<p>The server needs a version of Ollama that turns speech into text (it answers <code>/v1/audio/transcriptions</code>). Ollama splits a
+  recording longer than the model hears at once (30 seconds) and transcribes it piece by piece, so a long recording takes a little longer.</p>
+<h3 id="voice-gemini">With Google Gemini</h3>
+<p>Gemini uses the <b>Gemini API key</b> of the <span class="ui">Chat model</span> tab. To add one while you chat with another provider:
+  on the <span class="ui">Chat model</span> tab select <span class="ui">Google Gemini</span>, paste the key, select your chat provider again
+  and save. A red <b>!</b> on the <span class="ui">Voice input</span> tab means the key is missing (or, with Ollama, that no model is chosen).</p>
+<h3>Options</h3>
 <table>
   <tr><th>Option</th><th>Default</th><th>What it does</th></tr>
-  <tr><td><b>Speech to text</b></td><td>Google Gemini</td><td class="wrap"><i>Off</i> hides the microphone button.</td></tr>
-  <tr><td><b>Model</b></td><td>empty</td><td class="wrap">The Gemini model that transcribes. Empty uses the model chosen for Google Gemini;
-    a Flash model is quick enough (a few seconds).</td></tr>
+  <tr><td><b>Model</b><br><span class="muted">Google Gemini</span></td><td>empty</td><td class="wrap">The Gemini model that transcribes. Empty
+    uses the model chosen for Google Gemini; a Flash model is quick enough (a few seconds).</td></tr>
   <tr><td><b>I speak</b></td><td class="wrap">Arabic, English or both mixed</td><td class="wrap">Choose <i>Mostly Arabic</i> or
-    <i>Mostly English</i> if you rarely mix the two.</td></tr>
+    <i>Mostly English</i> if you rarely mix the two; with Ollama this tells the model which language to expect.</td></tr>
   <tr><td><b>Send the message as soon as I stop speaking</b></td><td>off</td><td class="wrap">Off: the text waits in the box for you to
     check it and press <kbd>Enter</kbd>.</td></tr>
   <tr><td><b>Spell names right</b></td><td>on</td><td class="wrap">Sends the names of the 50 people you write to most, and your department
-    name and keywords, with each recording, so they come out spelled as in your mailbox.</td></tr>
+    name and keywords, with each recording, so they come out spelled as in your mailbox. Ollama passes them only to models that have no
+    transcription instructions of their own, so with Gemma they may change nothing.</td></tr>
 </table>
-<div class="callout warn"><span class="t">Recordings go to Google.</span> Each recording is sent to Google Gemini to be turned into text,
+<div class="callout ok"><span class="t">With Ollama, recordings stay in-house.</span> Each recording goes only to your Ollama server, is
+  turned into text there and is not kept. Nothing goes to a cloud service.</div>
+<div class="callout warn"><span class="t">With Gemini, recordings go to Google.</span> Each recording is sent to Google Gemini to be turned into text,
   under Google's terms. On the <b>free tier</b> those terms let Google use what you send to improve its products, and people may review
   it; this doesn't apply to a key from a Google Cloud project with billing turned on (paid tier). The recording is not saved on this PC
   or in the chat: only the text is kept, as your message.</div>
@@ -211,7 +238,7 @@
   the saved ✨ panels (your emails are not affected).</p>
 
 <h2 id="files">10. Settings files (import / export)</h2>
-<p><span class="ui">Settings → Import / export</span> saves the AI settings, your Profile (department, keywords, language, writing style,
+<p><span class="ui">Settings → General → Import / export</span> saves the AI and voice input settings, your Profile (department, keywords, language, writing style,
   learning options) and your Exchange server settings, if any, as one file, and loads such a file on another PC or for another person. Use it to:</p>
 <ul>
   <li>move your setup to a new computer;</li>
@@ -225,15 +252,17 @@
 <pre><code>{
   "format": "inbox-chat-settings",
   "version": 1,
-  "llm": { "provider": "ollama", "temperature": 0.2, "num_ctx": 16384,
-           "providers": { "ollama": { "url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false } } },
+  "llm": { "provider": "ollama", "num_ctx": 16384,
+           "providers": { "ollama": { "url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false, "temperature": 0.2 } },
+           "voice": { "engine": "ollama", "ollama_model": "gemma4:e2b", "language": "auto" } },
   "profile": { "dept_name": "Customer Experience", "language": "English",
                "style": { "enabled": true, "greeting_single": "Dear {name},", "greeting_multi": "Dear all,",
                           "signoff": "Best regards\nSam", "font_family": "Calibri", "font_size_pt": 11, "rtl": false } },
   "account": { "email": "sam@example.com", "username": "", "server": "mail.example.com", "port": 443,
                "security": "tls", "auth": "password" }
 }</code></pre>
-<p class="muted">Any part may be left out; missing fields keep their current values.</p>
+<p class="muted">Any part may be left out; missing fields keep their current values. Files from version 0.4 and earlier have one
+  <code>temperature</code> for all providers: importing gives it to each provider (Kimi's kept within 0 to 1).</p>
 
 <h2 id="advanced">11. Advanced: start options</h2>
 <p>For administrators and power users. Environment variables give starting values; anything saved in Settings takes precedence.</p>

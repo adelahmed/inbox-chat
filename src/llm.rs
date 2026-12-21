@@ -10,7 +10,7 @@
 //! `raw` keeps a provider's own reply blocks (Claude's thinking blocks) to send back unchanged within the
 //! same turn; earlier turns are rebuilt from the neutral fields.
 
-use crate::settings::{provider_info, Config};
+use crate::settings::{provider_info, temperature_rule, Config, TempRule};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
@@ -85,9 +85,78 @@ pub fn ollama_chat_models(tags: &Value) -> Vec<(String, String)> {
     out
 }
 
+/// Models that take speech, from an Ollama /api/tags response, as (name, label), sorted by name: those
+/// whose `capabilities` include both "audio" and "completion" (an embedding model may list "audio" too,
+/// but it can't write a transcript). Older Ollama versions report no capabilities: then there are none.
+pub fn ollama_audio_models(tags: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = tags["models"].as_array().into_iter().flatten().filter_map(|m| {
+        let caps: Vec<&str> = m["capabilities"].as_array()?.iter().filter_map(Value::as_str).collect();
+        if !(caps.contains(&"audio") && caps.contains(&"completion")) {
+            return None;
+        }
+        let name = m["name"].as_str()?.to_string();
+        let label = match m["details"]["parameter_size"].as_str() {
+            Some(size) => format!("{name} · {size}"),
+            None => name.clone(),
+        };
+        Some((name, label))
+    }).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// A multipart/form-data body with text fields and one file, as (Content-Type header, body).
+fn multipart_form(fields: &[(&str, &str)], file_name: &str, file_type: &str, file: &[u8]) -> (String, Vec<u8>) {
+    // A boundary that occurs nowhere in the content.
+    let mut n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let boundary = loop {
+        let b = format!("InboxChatBoundary{n:032x}");
+        let inside = |bytes: &[u8]| bytes.windows(b.len()).any(|w| w == b.as_bytes());
+        if !inside(file) && !fields.iter().any(|(_, v)| inside(v.as_bytes())) {
+            break b;
+        }
+        n = n.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    };
+    let mut body = Vec::with_capacity(file.len() + 1024);
+    for (name, value) in fields {
+        body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes());
+        body.extend_from_slice(value.as_bytes());
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{file_name}\"\r\n\
+                                    Content-Type: {file_type}\r\n\r\n").as_bytes());
+    body.extend_from_slice(file);
+    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ollama_audio_model_list() {
+        let tags: Value = serde_json::from_str(include_str!("../tests/fixtures/ollama_tags.json")).unwrap();
+        let models = ollama_audio_models(&tags);
+        assert_eq!(models, [("gemma4:12b-it-q8_0".to_string(), "gemma4:12b-it-q8_0 · 11.9B".to_string())],
+                   "the embedding model that lists audio is left out, and so are models without audio");
+        assert!(ollama_chat_models(&tags).iter().any(|(n, _)| n == "gemma4:12b-it-q8_0"), "it can chat too");
+        assert!(ollama_audio_models(&json!({"models": [{"name": "old:7b"}]})).is_empty(), "no capabilities reported: none");
+        assert!(ollama_audio_models(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn multipart_body() {
+        let wav = b"RIFF\x00\x01WAVE--not-a-boundary".to_vec();
+        let (ct, body) = multipart_form(&[("model", "gemma4:e2b"), ("prompt", "أسماء: منى")], "speech.wav", "audio/wav", &wav);
+        let boundary = ct.strip_prefix("multipart/form-data; boundary=").unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.starts_with(&format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngemma4:e2b\r\n")));
+        assert!(text.contains("name=\"prompt\"\r\n\r\nأسماء: منى\r\n"), "UTF-8 text as is");
+        assert!(text.contains("name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n"));
+        assert!(body.windows(wav.len()).any(|w| w == wav.as_slice()), "the file bytes unchanged");
+        assert!(text.ends_with(&format!("\r\n--{boundary}--\r\n")));
+    }
 
     #[test]
     fn ollama_server_models() {
@@ -95,7 +164,7 @@ mod tests {
         let tags: Value = serde_json::from_str(include_str!("../tests/fixtures/ollama_tags.json")).unwrap();
         let models = ollama_chat_models(&tags);
         let names: Vec<&str> = models.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["gemma4:31b", "qwen3-coder:30b", "qwen3-vl:32b", "qwen3.6:27b", "qwen3.6:35b", "qwen3.8:27b"],
+        assert_eq!(names, ["gemma4:12b-it-q8_0", "gemma4:31b", "qwen3-coder:30b", "qwen3-vl:32b", "qwen3.6:27b", "qwen3.6:35b", "qwen3.8:27b"],
                    "embedding-only models are hidden");
         assert!(models.contains(&("qwen3.8:27b".into(), "qwen3.8:27b · 27.3B".into())));
         assert!(ollama_chat_models(&json!({"models": [{"name": "old:7b"}]})).len() == 1, "no capabilities reported → kept");
@@ -134,6 +203,7 @@ mod tests {
 
     #[test]
     fn openai_model_rules() {
+        use crate::settings::openai_fixed_temperature;
         assert!(openai_fixed_temperature("gpt-5.1") && openai_fixed_temperature("o3") && openai_fixed_temperature("o4-mini"));
         assert!(!openai_fixed_temperature("gpt-4.1") && !openai_fixed_temperature("omni-x"));
         assert!(openai_chat_model("gpt-4.1-mini") && openai_chat_model("o3") && openai_chat_model("chatgpt-4o-latest"));
@@ -152,12 +222,6 @@ fn user_text(m: &Value) -> Value {
 
 fn last_user(history: &[Value]) -> usize {
     history.iter().rposition(|m| m["role"] == "user").unwrap_or(0)
-}
-
-/// OpenAI reasoning models (GPT-5 family, o-series) accept only the default temperature.
-fn openai_fixed_temperature(model: &str) -> bool {
-    let m = model.to_ascii_lowercase();
-    m.starts_with("gpt-5") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// Chat models from OpenAI's /models list (it also lists audio, image, embedding and moderation models).
@@ -456,8 +520,11 @@ impl Backend {
             let mut payload = json!({
                 "model": self.model, "messages": messages, "stream": false,
                 // Ollama's default context (2-4k) is far too small for email; raise it.
-                "options": {"num_ctx": self.cfg.num_ctx, "temperature": self.cfg.temperature},
+                "options": {"num_ctx": self.cfg.num_ctx},
             });
+            if let Some(t) = self.cfg.temperature() {
+                payload["options"]["temperature"] = json!(t);
+            }
             if !tools.is_empty() {
                 payload["tools"] = json!(tools);
             }
@@ -481,10 +548,6 @@ impl Backend {
             return self.anthropic_complete(system, history, tools);
         }
 
-        let mut temperature = self.cfg.temperature;
-        if self.provider == "kimi" {
-            temperature = temperature.min(1.0); // Moonshot accepts 0-1
-        }
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend(Self::openai_wire(history));
         if self.provider == "openai" {
@@ -493,8 +556,9 @@ impl Backend {
             }
         }
         let mut payload = json!({"model": self.model, "messages": messages, "stream": false});
-        if !(self.provider == "openai" && openai_fixed_temperature(&self.model)) {
-            payload["temperature"] = json!(temperature);
+        // This provider's own temperature, unless the service or model fixes it (Kimi, GPT-5, Gemini 3…).
+        if let Some(t) = self.cfg.temperature() {
+            payload["temperature"] = json!(t);
         }
         if !tools.is_empty() {
             payload["tools"] = json!(openai_tools(tools)); // an empty list is rejected by some providers
@@ -527,18 +591,21 @@ impl Backend {
 
     /// One request carrying a WAV recording as an OpenAI-style `input_audio` part, which Gemini's
     /// OpenAI-compatible endpoint takes; returns the reply text ("" when the model says nothing). No
-    /// tools, no history, temperature 0.
+    /// tools, no history, temperature 0 (unless the model keeps its own).
     pub fn complete_audio(&self, system: &str, prompt: &str, wav_base64: &str) -> Result<String, LlmError> {
         if self.is_ollama() || self.is_anthropic() {
             return Err(LlmError(format!("{} can't take a recording here.", self.label)));
         }
-        let payload = json!({"model": self.model, "temperature": 0, "stream": false, "messages": [
+        let mut payload = json!({"model": self.model, "stream": false, "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": [
                 {"type": "text", "text": prompt},
                 {"type": "input_audio", "input_audio": {"data": wav_base64, "format": "wav"}},
             ]},
         ]});
+        if let TempRule::Range(_) = temperature_rule(&self.provider, &self.model) {
+            payload["temperature"] = json!(0);
+        }
         let req = self.client.post(format!("{}/chat/completions", self.url))
             .header("Authorization", self.auth()?).json(&payload);
         let data = self.send(req, 120)?;
@@ -549,6 +616,44 @@ impl Backend {
                 Err(LlmError(format!("{} returned no transcript: {s}", self.label)))
             }
         }
+    }
+
+    /// Speech to text on an Ollama server: a WAV recording to its OpenAI-compatible
+    /// /v1/audio/transcriptions (multipart form). Ollama splits recordings longer than the model takes at
+    /// once (30 s) and transcribes them piece by piece. `language`: "ar", "en", or None to let the model
+    /// detect it; `prompt`: guidance, used by models that have no transcription instructions of their own.
+    pub fn transcribe_wav(&self, wav: &[u8], language: Option<&str>, prompt: &str) -> Result<String, LlmError> {
+        if !self.is_ollama() {
+            return Err(LlmError(format!("{} can't transcribe here.", self.label)));
+        }
+        let mut fields = vec![("model", self.model.as_str()), ("response_format", "json"), ("temperature", "0")];
+        if let Some(l) = language {
+            fields.push(("language", l));
+        }
+        if !prompt.is_empty() {
+            fields.push(("prompt", prompt));
+        }
+        let (content_type, body) = multipart_form(&fields, "speech.wav", "audio/wav", wav);
+        let req = self.client.post(format!("{}/v1/audio/transcriptions", self.url))
+            .header("Content-Type", content_type).body(body);
+        // A 3-minute recording is several pieces in a row; a 12B model on a busy server takes a while.
+        let data = self.send(req, 300)?;
+        match data["text"].as_str() {
+            Some(t) => Ok(t.to_string()),
+            None => {
+                let s: String = data.to_string().chars().take(300).collect();
+                Err(LlmError(format!("{} returned no transcript: {s}", self.label)))
+            }
+        }
+    }
+
+    /// Ollama models that can turn speech into text (from /api/tags), as (name, label).
+    pub fn list_audio_models(&self) -> Result<Vec<(String, String)>, LlmError> {
+        if !self.is_ollama() {
+            return Err(LlmError(format!("{} has no model list for voice input here.", self.label)));
+        }
+        let data = self.send(self.client.get(format!("{}/api/tags", self.url)), 8)?;
+        Ok(ollama_audio_models(&data))
     }
 
     pub fn list_models(&self) -> Result<Vec<String>, LlmError> {

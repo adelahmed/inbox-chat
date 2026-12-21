@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn full_flow_across_providers() {
         let ollama = FakeLlm::start(json!({"models": [{"name": "qwen3:8b"}]}));
-        let cloud = FakeLlm::start(json!({"data": [{"id": "models/gemini-2.5-flash"}, {"id": "kimi-k2-0905-preview"}]}));
+        let cloud = FakeLlm::start(json!({"data": [{"id": "models/gemini-2.5-flash"}, {"id": "kimi-k3"}]}));
         let store = Arc::new(Store::in_memory());
         let fake = Arc::new(FakeMail::seeded());
         let settings = Arc::new(Settings::load(store.clone()));
@@ -500,6 +500,7 @@ mod tests {
         assert_eq!(r.provider, "ollama");
         let seen = ollama.take_seen();
         assert_eq!(seen[0].body["options"]["num_ctx"], 16384, "num_ctx raised");
+        assert_eq!(seen[0].body["options"]["temperature"], 0.2, "Ollama's own temperature (default)");
         assert!(seen[0].body["messages"][0]["content"].as_str().unwrap().contains("Adel"), "user name in prompt");
         let last = seen.last().unwrap().body["messages"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(last["role"], "tool");
@@ -510,8 +511,8 @@ mod tests {
 
         // -- switch to Gemini, same conversation
         let key = "test-key-123456";
-        settings.update(&json!({"provider": "gemini", "temperature": 0.3,
-            "providers": {"gemini": {"url": cloud.url, "api_key": key, "use_proxy": false},
+        settings.update(&json!({"provider": "gemini",
+            "providers": {"gemini": {"url": cloud.url, "api_key": key, "use_proxy": false, "temperature": 0.3},
                           "kimi": {"url": cloud.url, "use_proxy": false}}})).unwrap();
         let h = agent.health();
         assert_eq!(h["ok"], true);
@@ -529,7 +530,7 @@ mod tests {
                 "viewed email passed to the model");
         assert_eq!(seen[0].path, "/chat/completions");
         assert_eq!(seen[0].auth.as_deref(), Some("Bearer test-key-123456"));
-        assert_eq!(seen[0].body["temperature"], 0.3);
+        assert_eq!(seen[0].body["temperature"], 0.3, "Gemini's own temperature");
         let specs: Vec<&Value> = seen[0].body["tools"].as_array().unwrap().iter().map(|t| &t["function"]).collect();
         let lf = specs.iter().find(|f| f["name"] == "list_folders").unwrap();
         assert!(lf.get("parameters").is_none(), "empty schema dropped for Gemini");
@@ -552,15 +553,15 @@ mod tests {
         assert!(e.0.contains("401") && e.0.contains("API key rejected"), "{}", e.0);
         cloud.take_seen();
 
-        // -- Kimi: reasoning_content passed back, temperature clamped, empty-string args
-        settings.update(&json!({"provider": "kimi", "temperature": 1.5, "providers": {"kimi": {"api_key": key}}})).unwrap();
+        // -- Kimi: reasoning_content passed back, no temperature (Moonshot fixes it), empty-string args
+        settings.update(&json!({"provider": "kimi", "providers": {"kimi": {"api_key": key, "temperature": 0.5}}})).unwrap();
         cloud.push(200, openai_msg(json!({"role": "assistant", "content": "", "reasoning_content": "need folders",
             "tool_calls": [{"id": "list_folders:0", "type": "function", "function": {"name": "list_folders", "arguments": ""}}]})));
         cloud.push(200, openai_msg(json!({"role": "assistant", "content": "You have Inbox/Projects."})));
         let r = agent.run_turn(&history, "What folders do I have?", Some(&conv), None).unwrap();
         assert!(r.steps[0].ok, "empty-string args accepted");
         let seen = cloud.take_seen();
-        assert_eq!(seen[0].body["temperature"], 1.0, "Kimi clamp");
+        assert!(seen[0].body.get("temperature").is_none(), "Kimi's current models refuse any temperature but their own");
         let k2 = seen[1].body["messages"].as_array().unwrap();
         assert!(k2.iter().any(|m| m["reasoning_content"] == "need folders"));
         assert!(k2.iter().filter(|m| m["role"] == "assistant").all(|m| !m["content"].is_null() || m.get("tool_calls").is_some()));

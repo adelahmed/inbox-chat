@@ -252,8 +252,30 @@ async fn chat(state: tauri::State<'_, Shared>, conversation_id: Option<String>, 
     }).await?
 }
 
-/// Voice input: a recording from the chat panel (base64 WAV) as text, transcribed by Google Gemini.
-/// The recording only lives for this request.
+/// How the provider's model takes the temperature, for the Settings panel (it changes with the model).
+#[tauri::command]
+fn temperature_rule(provider: String, model: String) -> Value {
+    settings::temperature_rule_json(&provider, &model)
+}
+
+/// The Ollama models that can turn speech into text, on the voice server of the (unsaved) Settings form.
+#[tauri::command]
+async fn voice_models(state: tauri::State<'_, Shared>, patch: Value) -> Result<Value, String> {
+    let st = state.inner().clone();
+    blocking(move || {
+        let cfg = st.agent.settings.preview(&patch)?;
+        let url = cfg.voice_ollama_url();
+        let listed = llm::Backend::new(&voice::ollama_cfg(&cfg, "")).and_then(|b| b.list_audio_models());
+        Ok(match listed {
+            Ok(models) => json!({"ok": true, "url": url, "models": models.iter().map(|(n, _)| n).collect::<Vec<_>>(),
+                                 "labels": models.iter().map(|(n, l)| (n.clone(), json!(l))).collect::<serde_json::Map<String, Value>>()}),
+            Err(e) => json!({"ok": false, "url": url, "error": e.0}),
+        })
+    }).await?
+}
+
+/// Voice input: a recording from the chat panel (base64 WAV) as text, transcribed by the engine chosen in
+/// Settings (an Ollama server or Google Gemini). The recording only lives for this request.
 #[tauri::command]
 async fn transcribe(state: tauri::State<'_, Shared>, audio: String) -> Result<Value, String> {
     use base64::Engine;
@@ -742,7 +764,7 @@ pub fn run() {
             if kind == PermissionKind::Microphone && own_page { PermissionResponse::Allow } else { PermissionResponse::Default }
         })
         .invoke_handler(tauri::generate_handler![
-            health, get_settings, save_settings, test_settings, chat, transcribe, app_info, welcome_done, export_settings, import_settings,
+            health, get_settings, save_settings, test_settings, temperature_rule, voice_models, chat, transcribe, app_info, welcome_done, export_settings, import_settings,
             list_conversations, load_conversation, delete_conversation,
             folders, messages, open_message, message_thread, open_in_outlook,
             attachment_open, attachment_preview, open_url, system_fonts, mic_privacy, open_windows_settings,

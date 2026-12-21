@@ -18,25 +18,70 @@ pub struct ProviderInfo {
     pub model: &'static str,
     pub use_proxy: bool,
     pub key_env: &'static [&'static str],
+    /// The highest temperature the service accepts (the lowest is 0).
+    pub temp_max: f64,
 }
 
 /// In the order the Settings panel shows them.
 pub const PROVIDERS: [ProviderInfo; 5] = [
     ProviderInfo { name: "ollama", label: "Ollama", local: true, url: "http://localhost:11434",
-                   model: "qwen3:8b", use_proxy: false, key_env: &[] },
+                   model: "qwen3:8b", use_proxy: false, key_env: &[], temp_max: 2.0 },
     ProviderInfo { name: "openai", label: "OpenAI ChatGPT", local: false, url: "https://api.openai.com/v1",
-                   model: "gpt-5.1", use_proxy: true, key_env: &["OPENAI_API_KEY"] },
+                   model: "gpt-5.1", use_proxy: true, key_env: &["OPENAI_API_KEY"], temp_max: 2.0 },
     ProviderInfo { name: "anthropic", label: "Anthropic Claude", local: false, url: "https://api.anthropic.com/v1",
-                   model: "claude-opus-5-5", use_proxy: true, key_env: &["ANTHROPIC_API_KEY"] },
+                   model: "claude-opus-5-5", use_proxy: true, key_env: &["ANTHROPIC_API_KEY"], temp_max: 1.0 },
     ProviderInfo { name: "gemini", label: "Google Gemini", local: false,
                    url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash",
-                   use_proxy: true, key_env: &["GEMINI_API_KEY", "GOOGLE_API_KEY"] },
+                   use_proxy: true, key_env: &["GEMINI_API_KEY", "GOOGLE_API_KEY"], temp_max: 2.0 },
     ProviderInfo { name: "kimi", label: "Moonshot Kimi", local: false, url: "https://api.moonshot.ai/v1",
-                   model: "kimi-k2-0905-preview", use_proxy: true, key_env: &["MOONSHOT_API_KEY", "KIMI_API_KEY"] },
+                   model: "kimi-k3", use_proxy: true, key_env: &["MOONSHOT_API_KEY", "KIMI_API_KEY"], temp_max: 1.0 },
 ];
 
 pub fn provider_info(name: &str) -> Option<&'static ProviderInfo> {
     PROVIDERS.iter().find(|p| p.name == name)
+}
+
+/// Each provider's temperature until the user sets one: low, for factual email work.
+pub const DEFAULT_TEMPERATURE: f64 = 0.2;
+
+fn default_temperature() -> f64 {
+    DEFAULT_TEMPERATURE
+}
+
+/// How a provider's model takes the temperature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TempRule {
+    /// Sent as set, from 0 to this maximum.
+    Range(f64),
+    /// Never sent: the service uses its own value (shown in Settings when known), for the reason given.
+    Fixed(Option<f64>, &'static str),
+}
+
+/// OpenAI reasoning models (GPT-5 family, o-series) accept only the default temperature.
+pub fn openai_fixed_temperature(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    m.starts_with("gpt-5") || (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// Gemini 3 and later: "gemini-3…", "gemini-4-…" (Google advises keeping their default temperature; newer
+/// models ignore the setting).
+fn gemini_default_temperature(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    let m = m.trim_start_matches("models/");
+    m.strip_prefix("gemini-").map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>())
+        .and_then(|n| n.parse::<u32>().ok()).is_some_and(|n| n >= 3)
+}
+
+/// The temperature rule for `model` on `provider`: each service, and some models, decide it themselves.
+pub fn temperature_rule(provider: &str, model: &str) -> TempRule {
+    let max = provider_info(provider).map_or(2.0, |p| p.temp_max);
+    match provider {
+        "anthropic" => TempRule::Fixed(None, "Claude chooses its own temperature: the Claude API version the app uses doesn't take one."),
+        "kimi" => TempRule::Fixed(Some(1.0), "Moonshot fixes the temperature of its current Kimi models (1) and refuses other values, so the app doesn't send one."),
+        "openai" if openai_fixed_temperature(model) => TempRule::Fixed(Some(1.0), "GPT-5 and o-series models accept only their default temperature (1)."),
+        "gemini" if gemini_default_temperature(model) => TempRule::Fixed(Some(1.0), "Gemini 3 and later models work best at Google's default temperature (1), and the newest ignore the setting."),
+        _ => TempRule::Range(max),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -46,19 +91,27 @@ pub struct ProviderCfg {
     pub use_proxy: bool,
     #[serde(default)]
     pub proxy_url: String,
+    /// This provider's own temperature (sent only when its model takes one: `temperature_rule`).
+    #[serde(default = "default_temperature")]
+    pub temperature: f64,
     #[serde(skip)]
     pub api_key: String,
 }
 
-/// Voice input in the chat panel. Google Gemini turns the recording into text, with the Gemini provider's
-/// API key, URL and proxy, whichever provider answers the chat.
+/// Voice input in the chat panel. The recording is turned into text by Google Gemini (with the Gemini
+/// provider's API key, URL and proxy) or by an Ollama server (the Ollama provider's server unless another
+/// is set here, with its proxy setting), whichever provider answers the chat.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct VoiceCfg {
-    /// "gemini", or "off" to hide the microphone button.
+    /// "gemini", "ollama", or "off" to hide the microphone button.
     pub engine: String,
     /// Gemini model for transcription; empty = the Gemini provider's model.
     pub model: String,
+    /// Ollama model for transcription: one whose capabilities include "audio". Empty = not chosen yet.
+    pub ollama_model: String,
+    /// Ollama server for transcription; empty = the Ollama provider's server.
+    pub ollama_url: String,
     /// What the user speaks: "auto" (Arabic, English or both mixed), "ar" or "en".
     pub language: String,
     /// Send the transcript at once instead of leaving it in the box to check first.
@@ -68,19 +121,19 @@ pub struct VoiceCfg {
     pub name_hints: bool,
 }
 
-pub const VOICE_ENGINES: [&str; 2] = ["gemini", "off"];
+pub const VOICE_ENGINES: [&str; 3] = ["gemini", "ollama", "off"];
 pub const VOICE_LANGUAGES: [&str; 3] = ["auto", "ar", "en"];
 
 impl Default for VoiceCfg {
     fn default() -> Self {
-        VoiceCfg { engine: "gemini".into(), model: String::new(), language: "auto".into(), auto_send: false, name_hints: true }
+        VoiceCfg { engine: "gemini".into(), model: String::new(), ollama_model: String::new(), ollama_url: String::new(),
+                   language: "auto".into(), auto_send: false, name_hints: true }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub provider: String,
-    pub temperature: f64,
     pub num_ctx: u32,
     #[serde(default)]
     pub think: String,
@@ -96,13 +149,39 @@ impl Config {
         &self.providers[&self.provider]
     }
 
-    /// The Gemini model that transcribes voice input.
-    pub fn voice_model(&self) -> String {
-        match self.voice.model.trim() {
-            "" => self.providers["gemini"].model.clone(),
-            m => m.to_string(),
+    /// The temperature to send to the active provider and model, or None when it decides itself.
+    pub fn temperature(&self) -> Option<f64> {
+        match temperature_rule(&self.provider, &self.active().model) {
+            TempRule::Range(max) => Some(self.active().temperature.clamp(0.0, max)),
+            TempRule::Fixed(..) => None,
         }
     }
+
+    /// The model that transcribes voice input with the chosen engine ("" = no Ollama model chosen yet).
+    pub fn voice_model(&self) -> String {
+        match (self.voice.engine.as_str(), self.voice.model.trim()) {
+            ("ollama", _) => self.voice.ollama_model.trim().to_string(),
+            (_, "") => self.providers["gemini"].model.clone(),
+            (_, m) => m.to_string(),
+        }
+    }
+
+    /// The Ollama server that transcribes voice input.
+    pub fn voice_ollama_url(&self) -> String {
+        match self.voice.ollama_url.trim() {
+            "" => self.providers["ollama"].url.clone(),
+            u => u.to_string(),
+        }
+    }
+}
+
+/// A server URL from the Settings panel: trimmed, without a trailing slash, http(s) only.
+fn clean_url(u: &str, what: &str) -> Result<String, String> {
+    let u = u.trim().trim_end_matches('/');
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err(format!("{what}: URL must start with http:// or https://"));
+    }
+    Ok(u.into())
 }
 
 fn env(name: &str) -> Option<String> {
@@ -122,6 +201,7 @@ fn defaults_from(env: impl Fn(&str) -> Option<String>) -> Config {
             model: p.model.into(),
             use_proxy: p.use_proxy,
             proxy_url: String::new(),
+            temperature: DEFAULT_TEMPERATURE,
             api_key: p.key_env.iter().find_map(|n| env(n)).unwrap_or_default(),
         });
     }
@@ -132,7 +212,6 @@ fn defaults_from(env: impl Fn(&str) -> Option<String>) -> Config {
     let provider = env("INBOX_CHAT_PROVIDER").filter(|p| provider_info(p).is_some()).unwrap_or_else(|| "ollama".into());
     Config {
         provider,
-        temperature: 0.2,
         num_ctx: env("OLLAMA_NUM_CTX").and_then(|v| v.parse().ok()).unwrap_or(16384),
         think: env("OLLAMA_THINK").unwrap_or_default(),
         user_name: env("INBOX_CHAT_USER").unwrap_or_default(),
@@ -151,8 +230,14 @@ fn apply_voice(v: &mut VoiceCfg, patch: &Value) -> Result<(), String> {
         }
         v.engine = e.into();
     }
-    if let Some(m) = obj.get("model") {
-        v.model = m.as_str().unwrap_or_default().trim().chars().take(100).collect();
+    for (name, field) in [("model", &mut v.model), ("ollama_model", &mut v.ollama_model)] {
+        if let Some(m) = obj.get(name) {
+            *field = m.as_str().unwrap_or_default().trim().chars().take(100).collect();
+        }
+    }
+    if let Some(u) = obj.get("ollama_url") {
+        let u = u.as_str().unwrap_or_default().trim();
+        v.ollama_url = if u.is_empty() { String::new() } else { clean_url(u, "Voice input server")? };
     }
     if let Some(l) = obj.get("language") {
         let l = l.as_str().unwrap_or_default();
@@ -181,9 +266,13 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
         }
         cfg.provider = p.into();
     }
+    // One temperature for every provider: settings saved or exported by version 0.4 and earlier. Each
+    // provider now keeps its own (providers.<name>.temperature, below, wins).
     if let Some(t) = obj.get("temperature") {
         let t = t.as_f64().ok_or("temperature must be a number")?;
-        cfg.temperature = t.clamp(0.0, 2.0);
+        for (name, p) in cfg.providers.iter_mut() {
+            p.temperature = t.clamp(0.0, provider_info(name).map_or(2.0, |i| i.temp_max));
+        }
     }
     if let Some(n) = obj.get("num_ctx") {
         let n = n.as_f64().ok_or("num_ctx must be a number")?;
@@ -207,12 +296,12 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
             let info = provider_info(name).ok_or_else(|| format!("Unknown provider '{name}'"))?;
             let cur = cfg.providers.get_mut(name).expect("all providers present");
             if let Some(u) = p.get("url") {
-                let u = u.as_str().unwrap_or_default().trim().trim_end_matches('/');
-                let u = if u.is_empty() { info.url } else { u };
-                if !(u.starts_with("http://") || u.starts_with("https://")) {
-                    return Err(format!("{name}: URL must start with http:// or https://"));
-                }
-                cur.url = u.into();
+                let u = u.as_str().unwrap_or_default().trim();
+                cur.url = clean_url(if u.is_empty() { info.url } else { u }, name)?;
+            }
+            if let Some(t) = p.get("temperature") {
+                let t = t.as_f64().ok_or_else(|| format!("{name}: temperature must be a number"))?;
+                cur.temperature = t.clamp(0.0, info.temp_max);
             }
             if let Some(m) = p.get("model") {
                 let m = m.as_str().unwrap_or_default().trim();
@@ -323,13 +412,14 @@ impl Settings {
         let cfg = self.get();
         let providers: serde_json::Map<String, Value> = PROVIDERS.iter().map(|info| {
             let p = &cfg.providers[info.name];
-            let mut v = json!({"url": p.url, "model": p.model, "use_proxy": p.use_proxy, "proxy_url": p.proxy_url});
+            let mut v = json!({"url": p.url, "model": p.model, "use_proxy": p.use_proxy, "proxy_url": p.proxy_url,
+                               "temperature": p.temperature});
             if include_keys && !p.api_key.is_empty() {
                 v["api_key"] = json!(p.api_key);
             }
             (info.name.to_string(), v)
         }).collect();
-        json!({"provider": cfg.provider, "temperature": cfg.temperature, "num_ctx": cfg.num_ctx, "think": cfg.think,
+        json!({"provider": cfg.provider, "num_ctx": cfg.num_ctx, "think": cfg.think,
                "user_name": cfg.user_name, "providers": providers, "voice": cfg.voice})
     }
     /// Settings safe to send to the web view: API keys replaced by a hint.
@@ -346,6 +436,7 @@ impl Settings {
             provs.insert(name.clone(), json!({
                 "needs_key": !info.key_env.is_empty(),
                 "url": p.url, "model": p.model, "use_proxy": p.use_proxy, "proxy_url": p.proxy_url,
+                "temperature": p.temperature, "temperature_rule": temperature_rule_json(name, &p.model),
                 "has_api_key": !key.is_empty(), "api_key_hint": hint,
                 "label": info.label, "local": info.local, "default_url": info.url, "default_model": info.model,
             }));
@@ -353,8 +444,9 @@ impl Settings {
         let mut voice = json!(cfg.voice);
         voice["effective_model"] = json!(cfg.voice_model());
         voice["has_key"] = json!(!cfg.providers["gemini"].api_key.is_empty());
+        voice["effective_ollama_url"] = json!(cfg.voice_ollama_url());
         let mut out = json!({
-            "provider": cfg.provider, "temperature": cfg.temperature, "num_ctx": cfg.num_ctx,
+            "provider": cfg.provider, "num_ctx": cfg.num_ctx,
             "think": cfg.think, "user_name": cfg.user_name, "providers": provs,
             "order": PROVIDERS.iter().map(|p| p.name).collect::<Vec<_>>(),
             "config_file": self.store.path.display().to_string(),
@@ -364,6 +456,14 @@ impl Settings {
             out["load_error"] = json!(e);
         }
         out
+    }
+}
+
+/// The temperature rule for the Settings panel: {"fixed": false, "max"} or {"fixed": true, "value", "note"}.
+pub fn temperature_rule_json(provider: &str, model: &str) -> Value {
+    match temperature_rule(provider, model) {
+        TempRule::Range(max) => json!({"fixed": false, "max": max}),
+        TempRule::Fixed(value, note) => json!({"fixed": true, "value": value, "note": note}),
     }
 }
 
@@ -514,6 +614,82 @@ mod tests {
         let old: Config = serde_json::from_value(json!({"provider": "ollama", "temperature": 0.2, "num_ctx": 4096,
                                                          "providers": {}})).unwrap();
         assert_eq!(old.voice, VoiceCfg::default());
+    }
+
+    #[test]
+    fn ollama_voice_engine() {
+        let (store, s) = fresh();
+        s.update(&json!({"voice": {"engine": "ollama", "ollama_model": " gemma4:e2b "},
+                         "providers": {"ollama": {"url": "http://gpu-server:11434"}}})).unwrap();
+        let cfg = s.get();
+        assert_eq!(cfg.voice_model(), "gemma4:e2b", "the Ollama voice model, not the Gemini one");
+        assert_eq!(cfg.voice_ollama_url(), "http://gpu-server:11434", "empty = the Ollama provider's server");
+        assert_eq!(cfg.voice.model, "", "the Gemini voice model is kept apart");
+        let public = s.public();
+        assert_eq!((public["voice"]["effective_model"].as_str(), public["voice"]["effective_ollama_url"].as_str()),
+                   (Some("gemma4:e2b"), Some("http://gpu-server:11434")));
+
+        s.update(&json!({"voice": {"ollama_url": " http://speech-box:11434/ "}})).unwrap();
+        assert_eq!(s.get().voice_ollama_url(), "http://speech-box:11434", "its own server, trimmed");
+        assert!(s.update(&json!({"voice": {"ollama_url": "speech-box:11434"}})).unwrap_err().contains("http://"));
+        assert_eq!(s.get().voice.ollama_url, "http://speech-box:11434", "a rejected URL changes nothing");
+        s.update(&json!({"voice": {"ollama_url": ""}})).unwrap();
+        assert_eq!(s.get().voice_ollama_url(), "http://gpu-server:11434");
+
+        // No model chosen yet: empty, so transcription asks for one instead of guessing.
+        s.update(&json!({"voice": {"ollama_model": ""}})).unwrap();
+        assert_eq!(s.get().voice_model(), "");
+        let reloaded = Settings::load_over(store, defaults_from(|_| None));
+        assert_eq!(reloaded.get().voice, s.get().voice, "saved");
+        assert_eq!(s.export(false)["voice"]["engine"], "ollama", "in settings files");
+    }
+
+    #[test]
+    fn temperature_per_provider() {
+        let (store, s) = fresh();
+        assert!(s.get().providers.values().all(|p| p.temperature == DEFAULT_TEMPERATURE));
+        s.update(&json!({"providers": {"gemini": {"temperature": 0.7}, "ollama": {"temperature": 0.1},
+                                       "kimi": {"temperature": 1.5}, "openai": {"temperature": 3}}})).unwrap();
+        let cfg = s.get();
+        let t = |p: &str| cfg.providers[p].temperature;
+        assert_eq!((t("gemini"), t("ollama"), t("anthropic")), (0.7, 0.1, DEFAULT_TEMPERATURE), "each provider its own");
+        assert_eq!((t("kimi"), t("openai")), (1.0, 2.0), "kept within what each service accepts");
+        assert!(s.update(&json!({"providers": {"gemini": {"temperature": "warm"}}})).unwrap_err().contains("must be a number"));
+
+        // What is sent depends on the provider and its model.
+        let sent = |provider: &str, model: &str| {
+            let mut c = s.get();
+            c.provider = provider.into();
+            c.providers.get_mut(provider).unwrap().model = model.into();
+            c.temperature()
+        };
+        assert_eq!(sent("gemini", "gemini-2.5-flash"), Some(0.7));
+        assert_eq!(sent("ollama", "qwen3:8b"), Some(0.1));
+        assert_eq!(sent("openai", "gpt-4.1"), Some(2.0));
+        for (p, m) in [("kimi", "kimi-k3"), ("kimi", "moonshot-v1-8k"), ("anthropic", "claude-opus-5-5"), ("openai", "gpt-5.1"),
+                       ("openai", "o4-mini"), ("gemini", "gemini-3-flash"), ("gemini", "models/gemini-4-pro")] {
+            assert_eq!(sent(p, m), None, "{p} {m}: the service decides");
+        }
+        assert_eq!(temperature_rule("gemini", "gemini-exp-1206"), TempRule::Range(2.0), "no version number: sent");
+        assert_eq!(temperature_rule_json("kimi", "kimi-k3")["value"], 1.0);
+        assert_eq!(temperature_rule_json("ollama", "x"), json!({"fixed": false, "max": 2.0}));
+        assert_eq!(s.public()["providers"]["kimi"]["temperature_rule"]["fixed"], true);
+        assert_eq!(s.public()["providers"]["gemini"]["temperature"], 0.7);
+
+        // Settings files carry each provider's value; the old single value is gone from them.
+        let file = s.export(false);
+        assert_eq!(file["providers"]["gemini"]["temperature"], 0.7);
+        assert!(file.get("temperature").is_none());
+
+        // Settings saved, or files exported, by version 0.4 and earlier had one temperature for all.
+        let (_, old) = fresh();
+        old.update(&json!({"temperature": 1.5, "providers": {"gemini": {"temperature": 0.3}}})).unwrap();
+        let t = |p: &str| old.get().providers[p].temperature;
+        assert_eq!((t("ollama"), t("openai"), t("kimi"), t("gemini")), (1.5, 1.5, 1.0, 0.3), "a provider's own value wins");
+        store.kv_set(KV_KEY, r#"{"provider": "ollama", "temperature": 0.6, "num_ctx": 8192, "providers": {"ollama": {"url": "http://localhost:11434", "model": "qwen3:8b", "use_proxy": false}}}"#).unwrap();
+        let reloaded = Settings::load_over(store, defaults_from(|_| None));
+        assert!(reloaded.load_error.is_none(), "{:?}", reloaded.load_error);
+        assert!(reloaded.get().providers.values().all(|p| p.temperature == 0.6), "the old value goes to every provider");
     }
 
     #[test]

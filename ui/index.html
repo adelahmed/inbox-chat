@@ -16,7 +16,7 @@
   </div>
   <button class="ghost" id="open-mailbox" type="button" title="Where your mail comes from: classic Outlook on this PC or your Exchange server">Mailbox</button>
   <button class="ghost" id="open-profile" type="button" title="Your department, writing style and learning">Profile</button>
-  <button class="ghost" id="open-settings" type="button" title="Choose the LLM provider and model">Settings</button>
+  <button class="ghost" id="open-settings" type="button" title="Chat model, voice input, and settings files">Settings</button>
   <button class="ghost" id="open-help" type="button" title="User guide, configuration and where your data is kept (F1)">Help</button>
 </header>
 <div class="banner" id="storage-warning" hidden></div>
@@ -176,118 +176,156 @@
 <dialog id="settings">
   <form id="settings-form" method="dialog">
     <div class="panel-head">
-      <h2>LLM settings · <span dir="rtl">إعدادات النموذج</span></h2>
+      <h2>Settings · <span dir="rtl">الإعدادات</span></h2>
       <button class="x" type="button" id="close-settings" aria-label="Close">×</button>
     </div>
+    <div class="tabs" role="tablist" aria-label="Settings">
+      <button type="button" class="tab active" data-tab="s-chat" role="tab">Chat model</button>
+      <button type="button" class="tab" data-tab="s-voice" role="tab">Voice input <span class="tab-flag" id="voice-flag" hidden title="Needs attention">!</span></button>
+      <button type="button" class="tab" data-tab="s-general" role="tab">General</button>
+    </div>
     <div class="panel-body">
-      <div class="seg" id="providers" role="radiogroup" aria-label="Provider"></div>
+      <section class="tabpane" id="s-chat" role="tabpanel">
+        <p class="help-text">The AI that answers your questions and writes drafts. Each provider keeps its own settings.</p>
+        <div class="seg" id="providers" role="radiogroup" aria-label="Provider"></div>
 
-      <div class="warn" id="cloud-warn" hidden>
-        <p><strong>Cloud service.</strong> The emails the assistant reads to answer you (senders, subjects, bodies)
-          are sent to <span class="cloud-name"></span> outside your network. Check your data-classification policy before using it with work mail.</p>
-        <p dir="rtl">خدمة سحابية: ستُرسَل الرسائل التي يقرؤها المساعد إلى <span class="cloud-name"></span> خارج شبكتك. راجع سياسة تصنيف البيانات قبل استخدامها مع بريد العمل.</p>
-      </div>
+        <div class="warn" id="cloud-warn" hidden>
+          <p><strong>Cloud service.</strong> The emails the assistant reads to answer you (senders, subjects, bodies)
+            are sent to <span class="cloud-name"></span> outside your network. Check your data-classification policy before using it with work mail.</p>
+          <p dir="rtl">خدمة سحابية: ستُرسَل الرسائل التي يقرؤها المساعد إلى <span class="cloud-name"></span> خارج شبكتك. راجع سياسة تصنيف البيانات قبل استخدامها مع بريد العمل.</p>
+        </div>
 
-      <fieldset>
-        <legend>Connection</legend>
-        <div class="row">
-          <label for="f-url">Server URL</label>
-          <div class="ctl"><input type="text" id="f-url" dir="ltr" spellcheck="false">
-            <button class="ghost" type="button" id="url-default" title="Restore the default URL">Default</button></div>
-        </div>
-        <div class="row" id="row-key">
-          <label for="f-key">API key</label>
-          <div class="ctl"><input type="password" id="f-key" dir="ltr" autocomplete="off" spellcheck="false">
-            <button class="ghost" type="button" id="key-clear" title="Delete the saved key">Remove</button></div>
-          <div class="help" id="key-help"></div>
-        </div>
-        <div class="row">
-          <label for="f-model">Model</label>
-          <div class="ctl"><select id="f-model-select" dir="ltr" hidden></select>
-            <input type="text" id="f-model" dir="ltr" spellcheck="false" placeholder="Model name">
-            <button class="ghost" type="button" id="test" title="Reload the model list from the server">⟳ Refresh</button></div>
-        </div>
-        <div class="row">
-          <label for="f-proxy">Proxy</label>
-          <div class="ctl"><label class="check"><input type="checkbox" id="f-proxy"> Use proxy</label>
-            <input type="text" id="f-proxy-url" dir="ltr" placeholder="blank = Windows proxy settings" spellcheck="false"></div>
-          <div class="help" id="proxy-help"></div>
-        </div>
-        <div class="test-result" id="test-result" role="status"></div>
-      </fieldset>
+        <fieldset>
+          <legend>Connection</legend>
+          <div class="row">
+            <label for="f-url">Server URL</label>
+            <div class="ctl"><input type="text" id="f-url" dir="ltr" spellcheck="false">
+              <button class="ghost" type="button" id="url-default" title="Restore the default URL">Default</button></div>
+          </div>
+          <div class="row" id="row-key">
+            <label for="f-key">API key</label>
+            <div class="ctl"><input type="password" id="f-key" dir="ltr" autocomplete="off" spellcheck="false">
+              <button class="ghost" type="button" id="key-clear" title="Delete the saved key">Remove</button></div>
+            <div class="help" id="key-help"></div>
+          </div>
+          <div class="row">
+            <label for="f-model">Model</label>
+            <div class="ctl"><select id="f-model-select" dir="ltr" hidden></select>
+              <input type="text" id="f-model" dir="ltr" spellcheck="false" placeholder="Model name">
+              <button class="ghost" type="button" id="test" title="Reload the model list from the server">⟳ Refresh</button></div>
+          </div>
+          <div class="row">
+            <label for="f-proxy">Proxy</label>
+            <div class="ctl"><label class="check"><input type="checkbox" id="f-proxy"> Use proxy</label>
+              <input type="text" id="f-proxy-url" dir="ltr" placeholder="blank = Windows proxy settings" spellcheck="false"></div>
+            <div class="help" id="proxy-help"></div>
+          </div>
+          <div class="test-result" id="test-result" role="status"></div>
+        </fieldset>
 
-      <fieldset id="ollama-only">
-        <legend>Ollama options</legend>
-        <div class="row">
-          <label for="f-ctx">Context window</label>
-          <div class="ctl"><input type="number" id="f-ctx" min="2048" max="262144" step="1024"></div>
-        </div>
-        <div class="row">
-          <label for="f-think">Reasoning</label>
-          <div class="ctl"><select id="f-think">
-            <option value="">Model default</option><option value="true">On</option><option value="false">Off (faster)</option>
-          </select></div>
-        </div>
-      </fieldset>
+        <fieldset>
+          <legend>Model options</legend>
+          <div class="row">
+            <label for="f-temp">Temperature</label>
+            <div class="ctl"><input type="number" id="f-temp" min="0" max="2" step="0.1"></div>
+            <div class="help" id="temp-help"></div>
+          </div>
+          <div id="ollama-only">
+            <div class="row">
+              <label for="f-ctx">Context window</label>
+              <div class="ctl"><input type="number" id="f-ctx" min="2048" max="262144" step="1024"></div>
+            </div>
+            <div class="row">
+              <label for="f-think">Reasoning</label>
+              <div class="ctl"><select id="f-think">
+                <option value="">Model default</option><option value="true">On</option><option value="false">Off (faster)</option>
+              </select></div>
+            </div>
+          </div>
+        </fieldset>
+      </section>
 
-      <fieldset>
-        <legend>General</legend>
-        <div class="row">
-          <label for="f-temp">Temperature</label>
-          <div class="ctl"><input type="number" id="f-temp" min="0" max="2" step="0.1"></div>
-          <div class="help">Lower is more factual. 0.2 suits email work. Claude and OpenAI's GPT-5 / o-series models use their own fixed setting.</div>
+      <section class="tabpane" id="s-voice" role="tabpanel" hidden>
+        <p class="help-text">Speak instead of typing: click 🎤 in the chat (or press Ctrl+Space). Arabic, English or both mixed.
+          The speech-to-text service is chosen here, separately from the chat model.</p>
+        <div class="seg" id="v-engines" role="radiogroup" aria-label="Speech to text">
+          <label><input type="radio" name="v-engine" value="ollama"> Ollama<small>local / intranet</small></label>
+          <label><input type="radio" name="v-engine" value="gemini"> Google Gemini<small>cloud</small></label>
+          <label><input type="radio" name="v-engine" value="off"> Off<small>no microphone button</small></label>
         </div>
-        <div class="row">
-          <label for="f-user">Your name</label>
-          <div class="ctl"><input type="text" id="f-user" dir="auto"></div>
-          <div class="help">Used so drafts are written from your point of view.</div>
-        </div>
-      </fieldset>
+        <div class="note" id="v-where" role="status"></div>
 
-      <fieldset id="voice-set">
-        <legend>Voice input · <span dir="rtl">الإدخال الصوتي</span></legend>
-        <div class="row">
-          <label for="v-engine">Speech to text</label>
-          <div class="ctl"><select id="v-engine">
-            <option value="gemini">Google Gemini</option><option value="off">Off (hide the microphone button)</option>
-          </select></div>
-          <div class="help" id="v-key-note"></div>
-        </div>
-        <div class="row">
-          <label for="v-model">Model</label>
-          <div class="ctl"><input type="text" id="v-model" dir="ltr" spellcheck="false"></div>
-          <div class="help">Leave empty to use the model chosen for Google Gemini. A Flash model is quick enough.</div>
-        </div>
-        <div class="row">
-          <label for="v-lang">I speak</label>
-          <div class="ctl"><select id="v-lang">
-            <option value="auto">Arabic, English or both mixed</option><option value="ar">Mostly Arabic</option><option value="en">Mostly English</option>
-          </select></div>
-        </div>
-        <div class="row">
-          <label for="v-miccheck">Microphone</label>
-          <div class="ctl"><button class="ghost" type="button" id="v-miccheck">Check the microphone…</button></div>
-          <div class="help" id="v-mic-note">Choose the microphone, check Windows' privacy switches and test the sound.</div>
-        </div>
-        <label class="check"><input type="checkbox" id="v-auto"> Send the message as soon as I stop speaking (otherwise it waits in the box for me to check and press Enter)</label>
-        <label class="check"><input type="checkbox" id="v-hints"> Spell names right: send my frequent correspondents' names and my department keywords with each recording</label>
-        <p class="help block">Each recording goes to Google Gemini to be turned into text, with the Gemini API key, whichever
-          provider answers the chat. The recording is not saved; the text becomes your chat message.</p>
-      </fieldset>
+        <fieldset id="v-ollama">
+          <legend>Ollama speech model</legend>
+          <div class="row">
+            <label for="v-ourl">Server</label>
+            <div class="ctl"><input type="text" id="v-ourl" dir="ltr" spellcheck="false"></div>
+            <div class="help">Leave empty to use the Ollama server of the Chat model tab (shown in grey).</div>
+          </div>
+          <div class="row">
+            <label for="v-omodel">Model</label>
+            <div class="ctl"><select id="v-omodel-select" dir="ltr" hidden></select>
+              <input type="text" id="v-omodel" dir="ltr" spellcheck="false" placeholder="e.g. gemma4:e2b">
+              <button class="ghost" type="button" id="v-orefresh" title="Reload the list from the server">⟳ Refresh</button></div>
+            <div class="help">Only models that take audio are listed (Ollama shows “audio” in their capabilities).</div>
+          </div>
+          <div class="test-result" id="v-oresult" role="status"></div>
+        </fieldset>
 
-      <fieldset>
-        <legend>Import / export</legend>
-        <p class="help block">One JSON file with these LLM settings and your Profile (department, language, writing style, learning
-          options): to move to another PC, or to give colleagues a starting setup. Learned replies and conversations are not included.</p>
-        <div class="ctl">
-          <button class="ghost" type="button" id="import-settings">Import from file…</button>
-          <button class="ghost" type="button" id="export-settings">Export to file…</button>
-          <label class="check"><input type="checkbox" id="export-keys"> Include API keys</label>
-        </div>
-        <div class="help" id="export-keys-help">Without keys, whoever loads the file adds their own. With keys, they are written in plain text — keep the file private.</div>
-      </fieldset>
+        <fieldset id="v-gemini">
+          <legend>Google Gemini speech model</legend>
+          <div class="row">
+            <label for="v-model">Model</label>
+            <div class="ctl"><input type="text" id="v-model" dir="ltr" spellcheck="false"></div>
+            <div class="help">Leave empty to use the model chosen for Google Gemini. A Flash model is quick enough.</div>
+          </div>
+          <div class="help block" id="v-key-note"></div>
+        </fieldset>
+
+        <fieldset id="v-common">
+          <legend>Speaking</legend>
+          <div class="row">
+            <label for="v-lang">I speak</label>
+            <div class="ctl"><select id="v-lang">
+              <option value="auto">Arabic, English or both mixed</option><option value="ar">Mostly Arabic</option><option value="en">Mostly English</option>
+            </select></div>
+          </div>
+          <div class="row">
+            <label for="v-miccheck">Microphone</label>
+            <div class="ctl"><button class="ghost" type="button" id="v-miccheck">Check the microphone…</button></div>
+            <div class="help" id="v-mic-note">Choose the microphone, check Windows' privacy switches and test the sound.</div>
+          </div>
+          <label class="check"><input type="checkbox" id="v-auto"> Send the message as soon as I stop speaking (otherwise it waits in the box for me to check and press Enter)</label>
+          <label class="check"><input type="checkbox" id="v-hints"> Spell names right: send my frequent correspondents' names and my department keywords with each recording</label>
+        </fieldset>
+      </section>
+
+      <section class="tabpane" id="s-general" role="tabpanel" hidden>
+        <fieldset>
+          <legend>You</legend>
+          <div class="row">
+            <label for="f-user">Your name</label>
+            <div class="ctl"><input type="text" id="f-user" dir="auto"></div>
+            <div class="help">Used so drafts are written from your point of view.</div>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Import / export</legend>
+          <p class="help block">One JSON file with all these settings (chat model, voice input) and your Profile (department, language,
+            writing style, learning options): to move to another PC, or to give colleagues a starting setup. Learned replies and
+            conversations are not included.</p>
+          <div class="ctl">
+            <button class="ghost" type="button" id="import-settings">Import from file…</button>
+            <button class="ghost" type="button" id="export-settings">Export to file…</button>
+            <label class="check"><input type="checkbox" id="export-keys"> Include API keys</label>
+          </div>
+          <div class="help" id="export-keys-help">Without keys, whoever loads the file adds their own. With keys, they are written in plain text — keep the file private.</div>
+        </fieldset>
+      </section>
     </div>
     <div class="panel-foot">
+      <span class="msg" id="settings-msg" role="alert"></span>
       <span class="file" id="config-file"></span>
       <button class="ghost" type="button" id="cancel-settings">Cancel</button>
       <button class="primary" type="submit" id="save-settings">Save</button>

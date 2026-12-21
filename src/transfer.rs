@@ -152,6 +152,8 @@ mod tests {
         assert_eq!(s2.get().providers["ollama"].url, "http://gpu-box:11434");
         assert_eq!(s2.get().providers["anthropic"].api_key, "", "the key has to be entered again");
         assert_eq!(s2.get().voice, settings.get().voice, "voice input settings travel with the file");
+        assert_eq!(file["llm"]["providers"]["anthropic"]["temperature"], 0.4, "each provider's temperature");
+        assert!(s2.get().providers.iter().all(|(n, p)| p.temperature == settings.get().providers[n].temperature));
         assert_eq!(c2.profile(), ctx.profile());
         assert!(!s2.never_saved() && !c2.never_saved());
 

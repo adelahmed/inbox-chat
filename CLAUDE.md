@@ -41,12 +41,17 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
 4. **Mail content goes only to the LLM provider chosen in Settings.** API keys stay in Rust:
    `Settings::public()` masks them; stored DPAPI-encrypted in SQLite. Settings files include keys only when
    the user ticks *Include API keys* (plain text; the UI warns).
-   - **Voice input** (`voice.rs`, approved by the maintainer 02-Dec-2026) is the one other destination: the
-     recording goes to **Google Gemini** (the Gemini provider's key/URL/proxy, whatever the chat provider),
-     with name hints (department name + keywords, ≤50 frequent correspondents' names, never addresses)
-     unless `voice.name_hints` is off. The recording is never stored (memory, one request); only the
-     transcript becomes the user's message. The page never calls Gemini itself: base64 WAV → `transcribe`
+   - **Voice input** (`voice.rs`) is the one other destination: the recording goes to the engine chosen in
+     *Settings → Voice input*, whatever the chat provider — **an Ollama server** (`voice.engine = "ollama"`,
+     added 21-Dec-2026 at the maintainer's request: `voice.ollama_url`, empty = the Ollama provider's
+     server and proxy settings; `voice.ollama_model`, a model whose capabilities include "audio") or
+     **Google Gemini** (`"gemini"`, approved 02-Dec-2026: the Gemini provider's key/URL/proxy) — with name
+     hints (department name + keywords, ≤50 frequent correspondents' names, never addresses) unless
+     `voice.name_hints` is off. The recording is never stored (memory, one request); only the transcript
+     becomes the user's message. The page never calls a speech service itself: base64 WAV → `transcribe`
      command (CSP stays IPC-only). `voice.engine = "off"` hides the 🎤 button.
+   - **No organisation's server in code, defaults, tests, docs or the exe** (see rule 7): examples use
+     `localhost` or `gpu-server`; Ollama model names in fixtures are public library names.
 5. **Reading pane safety:** email HTML renders in `<iframe sandbox="allow-same-origin">` (never add
    `allow-scripts`) with an inner CSP `img-src data:` (no remote pictures). Attachments opened with
    ShellExecute get a Zone.Identifier (MOTW, ZoneId=3); `BLOCKED_EXT` (Outlook's Level-1 list) is never
@@ -124,12 +129,16 @@ src/context.rs          UserContext: profile store, whoami cache, draft(), tag()
 src/learn.rs            parse_sent() (reply ↔ quoted original), learn(), index_senders(), similar()
 src/followup.rs         Follow-up scan and list
 src/llm.rs, agent.rs    Backends (Ollama native, Anthropic Messages, OpenAI-compatible; JSON mode) + tool loop; insights()
-src/settings.rs         Provider list + defaults, validation, DPAPI, export; `VoiceCfg`; store.rs = SQLite schema
-src/voice.rs            Voice input: WAV checks (length, silence), Gemini instruction, clean() (one line, «أم 3» → m3,
-                        no "[silence]"), transcribe() via Backend::complete_audio (OpenAI-compatible input_audio)
+src/settings.rs         Provider list + defaults, validation, DPAPI, export; per-provider temperature + `temperature_rule`;
+                        `VoiceCfg`; store.rs = SQLite schema
+src/voice.rs            Voice input: WAV checks (length, silence), instruction, clean() (one line, «أم 3» → m3, no
+                        "[silence]"), transcribe(): Ollama via Backend::transcribe_wav (/v1/audio/transcriptions,
+                        multipart) or Gemini via Backend::complete_audio (OpenAI-compatible input_audio)
 src/transfer.rs         Settings files (export / validated import)
 src/bin/outlook-selftest.rs  read-only real-Outlook checks (--bodies, --followups, --related, --llm …)
 ui/                     index.html, app.css, app.js (vanilla; esc() everything; dir="auto")
+                        Settings dialog: tabs Chat model / Voice input / General (one Save; `showTab` keeps each
+                        dialog's tabs to itself; save errors show in the footer, `#settings-msg`)
 ui/help/                Help pages shown in the Help dialog (iframe; F1): index, guide, config, data,
                         troubleshooting, about + help.css, img/; ui/help/ar/ = the same six pages in Arabic.
                         Embedded in the exe with the rest of ui/
@@ -168,10 +177,15 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
   no temperature), `max_tokens` 16000, thinking left at the model default. `fallbacks: "default"` (beta
   `server-side-fallback-2026-07-01`) only for models that take it, only on api.anthropic.com. A
   `refusal` stop reason becomes an error. Tool ids are sanitized to `[A-Za-z0-9_-]`.
-- **OpenAI:** GPT-5 / o-series accept only the default temperature (omitted); tool messages carry no
-  `name`; `/models` is filtered to chat models.
+- **Temperature is per provider** (`ProviderCfg.temperature`, default 0.2, clamped to `ProviderInfo.temp_max`)
+  and sent only when `settings::temperature_rule(provider, model)` says `Range`: `Fixed` (never sent) for
+  Anthropic, Kimi (its current K3/K2.x models accept only their own value, "do not pass it" — Moonshot docs,
+  Dec-2026), OpenAI GPT-5 / o-series and Gemini ≥ 3. The UI asks the `temperature_rule` command on every
+  model change and greys the field out. A top-level `temperature` (settings saved or exported by ≤0.4) is
+  applied to every provider on load/import; a provider's own value in the same patch wins.
+- **OpenAI:** tool messages carry no `name`; `/models` is filtered to chat models.
 - **Gemini:** tool-call `extra_content` (thought signatures) must be echoed back (`extra`); empty tool
-  schemas are dropped. **Kimi:** `reasoning_content` is passed back within the turn; temperature ≤ 1.
+  schemas are dropped. **Kimi:** `reasoning_content` is passed back within the turn.
 - **Ollama:** small models mangle long ids → short ids (`m1`…); `num_ctx` set explicitly; bodies are
   truncated and older tool results shortened (`compact`); `<think>…</think>` is stripped.
 - Tool errors are returned as `{"error": ...}` JSON, never raised, so the model can recover. Keep the tool
@@ -186,6 +200,15 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
   came out right with the hint). The microphone is allowed for the app's own page (`tauri.localhost`) by
   `on_permission_request` in `lib.rs`, so WebView2 shows no prompt; Windows' microphone privacy switch
   still applies.
+- **Voice input (Ollama):** `POST {voice server}/v1/audio/transcriptions`, multipart (`model`, `file` =
+  the WAV, `response_format=json`, `temperature=0`, `language` only for "ar"/"en", `prompt` = the same
+  instruction as Gemini's) → `{"text"}`; Ollama splits audio longer than the model's 30-s window. Per
+  Ollama's docs `prompt` is used only by models without their own transcription instructions, so Gemma
+  may ignore name hints; `voice::clean` still fixes m-ids. The model list (`voice_models` command,
+  `llm::ollama_audio_models`) keeps models whose `/api/tags` capabilities include both "audio" and
+  "completion" (embedding models may list "audio" too). 404 = no such model / Ollama too old, 400 = the
+  model takes no audio: `voice::ollama_error` turns these into actionable messages. Not yet checked
+  against a real server from the maintainer's personal PC (the Ollama server is on another network).
 
 ## Commands
 
@@ -194,7 +217,7 @@ cargo test --lib                         # all unit tests (no Outlook needed)
 cargo run -- --demo                      # sample mailbox
 cargo run --bin outlook-selftest [-- --bodies | --followups | --llm]   # read-only, counts only
 cargo run --bin outlook-selftest -- --ews  # the same read-only checks on the Exchange account saved in the app
-cargo run --bin outlook-selftest -- --voice clip.wav ["name; name"]  # transcribe a test WAV with the saved Gemini settings
+cargo run --bin outlook-selftest -- --voice clip.wav ["name; name"]  # transcribe a test WAV with the saved voice settings
 cargo build --release                    # release exe; CI builds and publishes it on a v* tag
 ```
 
@@ -204,7 +227,8 @@ Playwright `connect_over_cdp`, always with `--demo`. The page's CSP blocks Playw
 certificate and refused-password flows), replace `window.__TAURI__` with `Object.defineProperty` (Tauri freezes
 `__TAURI__.core`); `app.js` looks `invoke` up on every call. Voice input in the UI: add
 `--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<clip.wav>%noloop` (no fake-UI flag: the
-app's own permission handler must grant the microphone), point Gemini at a fake server with `save_settings`,
+app's own permission handler must grant the microphone), point Gemini at a fake server with `save_settings` or
+Ollama with `OLLAMA_URL` (a fake answering `/api/tags` and `/v1/audio/transcriptions`),
 and set `WEBVIEW2_USER_DATA_FOLDER` to a scratch folder when another copy of the app is running (WebView2
 refuses a second instance with different browser arguments on the same data folder). Native file dialogs (import/export) can be driven with
 window messages to the dialog (WM_SETTEXT on edit 1001/1148, WM_COMMAND IDOK) — never with global

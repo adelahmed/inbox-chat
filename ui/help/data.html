@@ -77,12 +77,12 @@
   <li><b>Copy</b> <code>inbox-chat.db</code> from <code>%APPDATA%\InboxChat</code> to your backup location.</li>
   <li><b>To restore</b>, close the app and copy the file back to the same place (replace the existing one).</li>
 </ol>
-<div class="callout tip"><span class="t">Only need your setup?</span> <span class="ui">Settings → Export to file…</span> saves settings and
+<div class="callout tip"><span class="t">Only need your setup?</span> <span class="ui">Settings → General → Export to file…</span> saves settings and
   profile as a small file that you can import anywhere. See <a href="config.html#files">Settings files</a>.</div>
 
 <h2 id="move">4. New PC or another location</h2>
 <ul>
-  <li><b>New PC or Windows account:</b> the easiest way is <span class="ui">Settings → Export</span> on the old PC and
+  <li><b>New PC or Windows account:</b> the easiest way is <span class="ui">Settings → General → Export</span> on the old PC and
     <span class="ui">Import</span> on the new one. If you copy the data file instead, enter your API keys and Exchange password again:
     they were encrypted for the old account. Learned replies rebuild themselves from Sent Items either way.</li>
   <li><b>Another folder:</b> set the environment variable <code>INBOX_CHAT_DB</code> to the full path of the file you want, for example
@@ -99,7 +99,8 @@
 <p>With <b>Exchange</b> as your mailbox, the app connects from this PC straight to your organisation's Exchange server, as Outlook does.
   Your password goes only to that server, and never in plain text.</p>
 <p>Beyond your mailbox, Inbox Chat talks to outside parties only for its AI: <b>the AI provider you chose in Settings</b> and, when you speak
-  to it, <b>Google Gemini</b>. The AI provider receives:</p>
+  to it, <b>the speech-to-text service</b> chosen under <span class="ui">Settings → Voice input</span> (your Ollama server or Google Gemini).
+  The AI provider receives:</p>
 <ul>
   <li>your question and the emails the assistant reads to answer it (senders, recipients, subjects, text);</li>
   <li>each email you open, when automatic ✨ suggestions are on;</li>
@@ -107,12 +108,14 @@
   <li>when you click <span class="ui">✨ Fill in from my emails</span> in Profile: your 40 most recent received emails (shortened) and the
     closing lines of your last 15 sent ones.</li>
 </ul>
-<p>When you click <span class="ui">🎤</span>, Google Gemini receives the recording and, unless you untick
-  <span class="ui">Spell names right</span>, the names of the 50 people you write to most and your department name and keywords. The recording
-  is not kept on this PC; only the text is, as your chat message. See <a href="config.html#voice">Voice input</a>.</p>
+<p>When you click <span class="ui">🎤</span>, the speech-to-text service receives the recording and, unless you untick
+  <span class="ui">Spell names right</span>, the names of the 50 people you write to most and your department name and keywords. With
+  <b>Ollama</b> that is your own server; with <b>Google Gemini</b> it is Google. The recording is not kept on this PC; only the text is, as your
+  chat message. See <a href="config.html#voice">Voice input</a>.</p>
 <p>Nothing else is sent anywhere: no usage data, no tracking, no update checks.</p>
 <div class="callout ok"><span class="t">Keep everything in-house.</span> With Ollama on this PC or on your own network, your mail never
-  leaves your organisation. If your voice must stay in-house too, set <span class="ui">Speech to text</span> to <i>Off</i>.</div>
+  leaves your organisation. For your voice to stay in-house too, choose <i>Ollama</i> (or <i>Off</i>) under
+  <span class="ui">Settings → Voice input</span>.</div>
 <div class="callout warn"><span class="t">With a cloud provider</span>, mail content is processed by that company under its terms. Check
   your organisation's data policy first; the top bar shows a <b>cloud</b> badge whenever a cloud provider is selected.</div>
 

@@ -372,7 +372,10 @@ fn voice_check(path: &str, hints: &[String]) -> i32 {
         Ok(w) => println!("recording: {:.1}s, {} Hz, {} channel(s), peak {:.2}", w.secs, w.rate, w.channels, w.peak),
         Err(e) => { eprintln!("{e}"); return 1; }
     }
-    println!("engine: {} · model {} · language {}", cfg.voice.engine, cfg.voice_model(), cfg.voice.language);
+    let model = cfg.voice_model();
+    let server = if cfg.voice.engine == "ollama" { format!(" · server {}", cfg.voice_ollama_url()) } else { String::new() };
+    println!("engine: {} · model {} · language {}{server}", cfg.voice.engine,
+             if model.is_empty() { "(none chosen)" } else { &model }, cfg.voice.language);
     let t0 = std::time::Instant::now();
     match voice::transcribe(&cfg, &wav, hints) {
         Ok(t) => { println!("transcript ({:.1}s): {}", t0.elapsed().as_secs_f64(), t.text); 0 }

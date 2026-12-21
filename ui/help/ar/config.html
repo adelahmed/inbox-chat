@@ -19,7 +19,7 @@
 <main>
 <h1>دليل الإعداد</h1>
 <p class="lead">تجمع ثلاث نوافذ كل الخيارات: <span class="ui">Mailbox</span> لمصدر بريدك، و<span class="ui">Settings</span> لنموذج الذكاء
-  الاصطناعي، و<span class="ui">Profile</span> للتعريف بك وبأسلوب كتابتك. تسري التغييرات على طلبك التالي دون الحاجة إلى إعادة تشغيل التطبيق.</p>
+  الاصطناعي والإدخال الصوتي، و<span class="ui">Profile</span> للتعريف بك وبأسلوب كتابتك. تسري التغييرات على طلبك التالي دون الحاجة إلى إعادة تشغيل التطبيق.</p>
 
 <div class="toc"><b>في هذه الصفحة</b>
   <ol>
@@ -81,14 +81,15 @@
 </ul>
 
 <h2 id="llm">2. اختيار نموذج الذكاء الاصطناعي</h2>
-<p>افتح <span class="ui">Settings</span> واختر مزوّداً من أعلى النافذة. يتذكر التطبيق لكل مزوّد عنوانه ومفتاحه ونموذجه، فيمكنك التنقل بينها.</p>
+<p>افتح <span class="ui">Settings</span>، واختر في تبويب <span class="ui">Chat model</span> مزوّداً من أعلى النافذة. يتذكر التطبيق لكل مزوّد
+  عنوانه ومفتاحه ونموذجه ودرجة العشوائية الخاصة به، فيمكنك التنقل بينها.</p>
 <table>
   <tr><th>المزوّد</th><th>مكان العمل</th><th>العنوان الافتراضي</th><th>النموذج الافتراضي</th></tr>
   <tr><td><b>Ollama</b></td><td>هذا الجهاز أو شبكتك</td><td><code>http://localhost:11434</code></td><td><code>qwen3:8b</code></td></tr>
   <tr><td><b>OpenAI ChatGPT</b></td><td>سحابي</td><td><code>https://api.openai.com/v1</code></td><td><code>gpt-5.1</code></td></tr>
   <tr><td><b>Anthropic Claude</b></td><td>سحابي</td><td><code>https://api.anthropic.com/v1</code></td><td><code>claude-opus-5-5</code></td></tr>
   <tr><td><b>Google Gemini</b></td><td>سحابي</td><td><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td><td><code>gemini-2.5-flash</code></td></tr>
-  <tr><td><b>Moonshot Kimi</b></td><td>سحابي</td><td><code>https://api.moonshot.ai/v1</code></td><td><code>kimi-k2-0905-preview</code></td></tr>
+  <tr><td><b>Moonshot Kimi</b></td><td>سحابي</td><td><code>https://api.moonshot.ai/v1</code></td><td><code>kimi-k3</code></td></tr>
 </table>
 <div class="callout warn"><span class="t">السحابي يعني أن بريدك يغادر شبكتك.</span>
   مع المزوّد السحابي يرسل التطبيق إلى تلك الشركة الرسائلَ التي يقرؤها المساعد ليجيبك، وكلَّ رسالة تفتحها ما دامت الاقتراحات التلقائية
@@ -128,29 +129,56 @@
     النموذج النظر فيه دفعة واحدة (الافتراضي 16384). تتيح القيم الأكبر قراءة مراسلات أطول، لكنها تحتاج إلى ذاكرة ووقت أكثر.</td></tr>
   <tr><td><span class="ui">Reasoning</span><br>التفكير<br><span class="muted">(Ollama فقط)</span></td><td>للنماذج التي «تفكر» قبل الإجابة:
     <span class="en">Off</span> أسرع، و<span class="en">On</span> قد يكون أدق، و<span class="en">Model default</span> يترك القرار للنموذج.</td></tr>
-  <tr><td><span class="ui">Temperature</span><br>درجة العشوائية</td><td>القيم الأقل أكثر دقة وثباتاً، وتناسب القيمة 0.2 أعمال البريد. تستخدم
-    نماذج Claude ونماذج GPT-5 وسلسلة o من OpenAI إعدادها الثابت الخاص.</td></tr>
-  <tr><td><span class="ui">Your name</span><br>اسمك</td><td>ليكتب المساعد من منظورك.</td></tr>
+  <tr><td><span class="ui">Temperature</span><br>درجة العشوائية</td><td>لكل مزوّد قيمته الخاصة (الافتراضية 0.2). القيم الأقل أكثر دقة وثباتاً،
+    وتناسب القيمة 0.2 أعمال البريد. ويتبع المدى الخدمةَ: من 0 إلى 2 في Ollama وOpenAI وGemini، ومن 0 إلى 1 في Kimi. ويُظهر التطبيق الحقل
+    رمادياً ويكتب السبب تحته عندما تحدد الخدمة أو النموذج درجة العشوائية بنفسه: Claude، و<span class="en">Moonshot Kimi</span> (لا تقبل نماذجه
+    الحالية إلا 1)، ونماذج GPT-5 وسلسلة o من OpenAI، وGemini 3 وما بعده. ولا يرسل التطبيق حينئذ أي قيمة.</td></tr>
 </table>
+<p>ويضم تبويب <span class="ui">Settings → General</span> حقل <span class="ui">Your name</span> (اسمك) ليكتب المساعد من منظورك، وملفات الإعدادات
+  (<a href="#files">القسم 10</a>).</p>
 
 <h2 id="voice">6. الإدخال الصوتي</h2>
-<p>يحوّل زر <span class="ui">🎤</span> في المحادثة ما تقوله إلى نص (راجع <a href="guide.html#voice">التحدث بدلاً من الكتابة</a>). ويتولى
-  <span class="en">Google Gemini</span> هذا التحويل، لذا يحتاج إلى <b>مفتاح API لـ Gemini</b> حتى لو كان مزوّد آخر يجيب في المحادثة. ولإضافة
-  المفتاح وأنت تستخدم مزوّداً آخر: اختر <span class="ui">Google Gemini</span> في الإعدادات، والصق المفتاح، ثم اختر مزوّد المحادثة مجدداً واحفظ.</p>
+<p>يحوّل زر <span class="ui">🎤</span> في المحادثة ما تقوله إلى نص (راجع <a href="guide.html#voice">التحدث بدلاً من الكتابة</a>). وتختار في
+  تبويب <span class="ui">Settings → Voice input</span> الخدمة التي تتولى هذا التحويل، مستقلةً عن نموذج المحادثة:</p>
+<table>
+  <tr><th>تحويل الكلام إلى نص</th><th>مكان العمل</th><th>ما تحتاجه</th></tr>
+  <tr><td><b>Ollama</b></td><td>هذا الجهاز أو شبكتك</td><td>خادم Ollama عليه نموذج يقبل الصوت، مثل <code>gemma4:e2b</code>
+    الذي ينزّله الأمر <code>ollama pull gemma4:e2b</code>. لا يحتاج إلى مفتاح API، ويبقى التسجيل على ذلك الخادم.</td></tr>
+  <tr><td><b><span class="en">Google Gemini</span></b></td><td>سحابي</td><td>مفتاح API لـ Gemini حتى لو كان مزوّد آخر يجيب في المحادثة. وهو
+    الخيار الافتراضي.</td></tr>
+  <tr><td><b><span class="en">Off</span></b></td><td>—</td><td>يخفي زر الميكروفون.</td></tr>
+</table>
+<h3 id="voice-ollama">مع Ollama</h3>
+<ol class="steps">
+  <li>اختر <span class="ui">Ollama</span> في تبويب <span class="ui">Voice input</span>.</li>
+  <li><b><span class="ui">Server</span> (الخادم)</b> اتركه فارغاً ليستخدم التطبيق خادم Ollama المحدد في تبويب <span class="ui">Chat model</span>
+    (يظهر عنوانه باللون الرمادي)، أو اكتب عنوان خادم آخر، مثل <code>http://gpu-server:11434</code>.</li>
+  <li><b><span class="ui">Model</span> (النموذج)</b> تعرض القائمة نماذج الخادم التي تقبل الصوت فقط (يذكر Ollama كلمة <span class="en">audio</span>
+    ضمن قدراتها)، ويختار التطبيق أولها، ويستبعد نماذج التضمين. ويعيد <span class="ui">⟳ Refresh</span> تحميل القائمة. ثم احفظ.</li>
+</ol>
+<p>يحتاج الخادم إلى إصدار من Ollama يحوّل الكلام إلى نص (يجيب على <code>/v1/audio/transcriptions</code>). ويقسّم Ollama التسجيل الذي يتجاوز ما
+  يسمعه النموذج دفعة واحدة (30 ثانية) ويحوّله جزءاً بعد جزء، فيستغرق التسجيل الطويل وقتاً أطول قليلاً.</p>
+<h3 id="voice-gemini">مع <span class="en">Google Gemini</span></h3>
+<p>يستخدم Gemini <b>مفتاح API لـ Gemini</b> المحفوظ في تبويب <span class="ui">Chat model</span>. ولإضافته وأنت تستخدم مزوّداً آخر للمحادثة:
+  اختر <span class="ui">Google Gemini</span> في تبويب <span class="ui">Chat model</span>، والصق المفتاح، ثم اختر مزوّد المحادثة مجدداً واحفظ.
+  وتعني علامة <b>!</b> الحمراء على تبويب <span class="ui">Voice input</span> أن المفتاح غير موجود (أو أنك لم تختر نموذجاً مع Ollama).</p>
+<h3>الخيارات</h3>
 <table>
   <tr><th>الخيار</th><th>الافتراضي</th><th>وظيفته</th></tr>
-  <tr><td><span class="ui">Speech to text</span><br>تحويل الكلام إلى نص</td><td><span class="en">Google Gemini</span></td><td>يخفي الخيار
-    <span class="en">Off</span> زر الميكروفون.</td></tr>
-  <tr><td><span class="ui">Model</span><br>النموذج</td><td>فارغ</td><td>نموذج Gemini الذي يحوّل الكلام إلى نص. إذا تركته فارغاً يستخدم التطبيق
-    النموذج المختار لـ <span class="en">Google Gemini</span>، ونموذج Flash سريع بما يكفي (بضع ثوانٍ).</td></tr>
+  <tr><td><span class="ui">Model</span><br>النموذج<br><span class="muted">(<span class="en">Google Gemini</span>)</span></td><td>فارغ</td><td>نموذج
+    Gemini الذي يحوّل الكلام إلى نص. إذا تركته فارغاً يستخدم التطبيق النموذج المختار لـ <span class="en">Google Gemini</span>، ونموذج Flash
+    سريع بما يكفي (بضع ثوانٍ).</td></tr>
   <tr><td><span class="ui">I speak</span><br>لغة حديثك</td><td>العربية أو الإنجليزية أو كلتاهما</td><td>اختر <span class="en">Mostly Arabic</span>
-    أو <span class="en">Mostly English</span> إذا كنت نادراً ما تمزج بين اللغتين.</td></tr>
+    أو <span class="en">Mostly English</span> إذا كنت نادراً ما تمزج بين اللغتين، ومع Ollama يخبر هذا الخيار النموذجَ باللغة المتوقعة.</td></tr>
   <tr><td><span class="ui">Send the message as soon as I stop speaking</span></td><td>غير مفعّل</td><td>عند إيقافه ينتظر النص في المربع حتى
     تراجعه وتضغط <kbd>Enter</kbd>.</td></tr>
   <tr><td><span class="ui">Spell names right…</span></td><td>مفعّل</td><td>يرسل مع كل تسجيل أسماء الأشخاص الخمسين الذين تراسلهم أكثر من غيرهم،
-    واسم إدارتك وكلماتها المفتاحية، لتظهر الأسماء بالإملاء الموجود في بريدك.</td></tr>
+    واسم إدارتك وكلماتها المفتاحية، لتظهر الأسماء بالإملاء الموجود في بريدك. ولا يمرّرها Ollama إلا إلى النماذج التي ليست لها تعليمات تحويل
+    خاصة بها، فقد لا تغيّر شيئاً مع Gemma.</td></tr>
 </table>
-<div class="callout warn"><span class="t">التسجيلات تذهب إلى Google.</span> يرسل التطبيق كل تسجيل إلى <span class="en">Google Gemini</span> لتحويله
+<div class="callout ok"><span class="t">مع Ollama تبقى التسجيلات داخل جهتك.</span> يرسل التطبيق كل تسجيل إلى خادم Ollama وحده، فيحوّله الخادم إلى
+  نص، ولا يحتفظ التطبيق بالتسجيل. ولا يصل شيء إلى خدمة سحابية.</div>
+<div class="callout warn"><span class="t">مع Gemini تذهب التسجيلات إلى Google.</span> يرسل التطبيق كل تسجيل إلى <span class="en">Google Gemini</span> لتحويله
   إلى نص، وتعالجه Google وفق شروطها. وفي <b>الفئة المجانية</b> تسمح هذه الشروط لـ Google باستخدام ما تُرسله لتحسين منتجاتها، وقد يطّلع عليه
   مراجعون من البشر؛ ولا ينطبق ذلك على مفتاح من مشروع <span class="en">Google Cloud</span> مفعّل فيه الدفع (الفئة المدفوعة). ولا يحفظ التطبيق
   التسجيل على هذا الجهاز ولا في المحادثة، بل يحفظ النص وحده بوصفه رسالتك.</div>
@@ -214,7 +242,7 @@
   المحفوظة، دون أي أثر على رسائلك.</p>
 
 <h2 id="files">10. ملفات الإعدادات (استيراد / تصدير)</h2>
-<p>يحفظ قسم <span class="ui">Settings → Import / export</span> إعدادات الذكاء الاصطناعي وملفك الشخصي (الإدارة، والكلمات المفتاحية، واللغة،
+<p>يحفظ قسم <span class="ui">Settings → General → Import / export</span> إعدادات الذكاء الاصطناعي والإدخال الصوتي وملفك الشخصي (الإدارة، والكلمات المفتاحية، واللغة،
   وأسلوب الكتابة، وخيارات التعلّم) وإعدادات خادم Exchange إن وجدت، في ملف واحد، ويحمّل مثل هذا الملف على جهاز آخر أو لشخص آخر. استخدمه في:</p>
 <ul>
   <li>نقل إعدادك إلى حاسب جديد؛</li>
@@ -228,15 +256,17 @@
 <pre><code>{
   "format": "inbox-chat-settings",
   "version": 1,
-  "llm": { "provider": "ollama", "temperature": 0.2, "num_ctx": 16384,
-           "providers": { "ollama": { "url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false } } },
+  "llm": { "provider": "ollama", "num_ctx": 16384,
+           "providers": { "ollama": { "url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false, "temperature": 0.2 } },
+           "voice": { "engine": "ollama", "ollama_model": "gemma4:e2b", "language": "auto" } },
   "profile": { "dept_name": "Customer Experience", "language": "English",
                "style": { "enabled": true, "greeting_single": "Dear {name},", "greeting_multi": "Dear all,",
                           "signoff": "Best regards\nSam", "font_family": "Calibri", "font_size_pt": 11, "rtl": false } },
   "account": { "email": "sam@example.com", "username": "", "server": "mail.example.com", "port": 443,
                "security": "tls", "auth": "password" }
 }</code></pre>
-<p class="muted">يمكن الاستغناء عن أي جزء، وتبقى الحقول غير الموجودة في الملف على قيمها الحالية.</p>
+<p class="muted">يمكن الاستغناء عن أي جزء، وتبقى الحقول غير الموجودة في الملف على قيمها الحالية. وفي ملفات الإصدار 0.4 وما قبله قيمة
+  <code>temperature</code> واحدة لكل المزوّدين، فيعطيها الاستيراد لكل مزوّد (ويُبقي قيمة Kimi بين 0 و1).</p>
 
 <h2 id="advanced">11. متقدم: خيارات التشغيل</h2>
 <p>للمسؤولين والمستخدمين المتقدمين. تحدد متغيرات البيئة القيم الابتدائية، وتتقدم عليها القيم المحفوظة في الإعدادات.</p>
