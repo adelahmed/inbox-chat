@@ -97,7 +97,9 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
     (`account` = Exchange server settings: never the password, the pin or the display name; importing it doesn't
     switch the source, signing in does).
     Import validates everything before saving anything; unknown providers are skipped with a note; a newer
-    `version` is refused; missing keys keep the saved ones. New installations get a welcome dialog
+    `version` is refused; missing keys keep the saved ones. The saved settings themselves get the same
+    treatment on load (`settings::known_providers_only`): settings saved by a newer exe still load, minus its
+    new providers (0.5.0 lacks this, so it loads settings saved by 0.6 only in part). New installations get a welcome dialog
     (`app_info.first_run`) offering import.
 15. **Help stays current, in English and Arabic.** Every feature or behaviour change updates the matching
     page in `ui/help/` (English) **and** `ui/help/ar/` (Arabic, RTL) in the same change — introduction, user

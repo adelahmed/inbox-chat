@@ -1219,7 +1219,7 @@
   $("f-url").addEventListener("input", () => { if (currentProv === "custom") customHost(); });
 
   // ---- voice input tab
-  const vEngine =() => (document.querySelector('input[name="v-engine"]:checked') || {}).value || "gemini";
+  const vEngine = () => (document.querySelector('input[name="v-engine"]:checked') || {}).value || "gemini";
   const setVEngine = (v) => document.querySelectorAll('input[name="v-engine"]').forEach((r) => { r.checked = r.value === v; });
   const chatOllamaUrl = () => (currentProv === "ollama" ? $("f-url").value.trim() : draft.ollama.url) || saved.providers.ollama.default_url;
   const voiceServer = () => $("v-ourl").value.trim() || chatOllamaUrl();

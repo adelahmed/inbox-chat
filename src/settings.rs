@@ -336,6 +336,28 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Saved settings without the providers this version doesn't know (saved by a newer version, e.g. after
+/// going back to an older exe), and their names. Otherwise one unknown provider would stop every provider
+/// after it, alphabetically, from loading.
+fn known_providers_only(mut v: Value) -> (Value, Vec<String>) {
+    let mut newer = Vec::new();
+    if let Some(o) = v.as_object_mut() {
+        if let Some(provs) = o.get_mut("providers").and_then(Value::as_object_mut) {
+            newer = provs.keys().filter(|k| provider_info(k).is_none()).cloned().collect();
+            for k in &newer {
+                provs.remove(k);
+            }
+        }
+        if let Some(p) = o.get("provider").and_then(Value::as_str).filter(|p| provider_info(p).is_none()).map(String::from) {
+            o.remove("provider");
+            if !newer.contains(&p) {
+                newer.push(p);
+            }
+        }
+    }
+    (v, newer)
+}
+
 /// What saving needs beyond `apply_patch`: the custom provider, when it is the one chosen, needs its server's
 /// address and a model. (The Settings form loads the model list from the address it is given, so a preview
 /// may still lack the model.)
@@ -371,8 +393,12 @@ impl Settings {
         match store.kv_get(KV_KEY) {
             Ok(Some(saved)) => match serde_json::from_str::<Value>(&saved) {
                 Ok(v) => {
+                    let (v, newer) = known_providers_only(v);
                     if let Err(e) = apply_patch(&mut cfg, &v) {
                         load_error = Some(format!("Saved settings ignored in part: {e}"));
+                    } else if !newer.is_empty() {
+                        load_error = Some(format!("Settings saved by a newer version of Inbox Chat for {} are ignored here.",
+                                                  newer.join(", ")));
                     }
                 }
                 Err(e) => load_error = Some(format!("Saved settings unreadable: {e}")),
@@ -779,6 +805,22 @@ mod tests {
         assert_eq!((preset.provider.as_str(), c.url.as_str(), c.model.as_str(), c.api_key.as_str()),
                    (CUSTOM, "http://gpu-server:8000/v1", "qwen3-32b", "k"));
         assert!(check_ready(&preset).is_ok());
+    }
+
+    #[test]
+    fn settings_from_a_newer_version_load() {
+        // A newer version saved a provider this one doesn't know, and chose it. "mistral" sorts before
+        // "ollama": the providers after it must still load.
+        let (store, _) = fresh();
+        store.kv_set(KV_KEY, r#"{"provider": "mistral", "num_ctx": 8192, "providers": {
+            "mistral": {"url": "https://api.mistral.example/v1", "model": "m", "use_proxy": true},
+            "ollama": {"url": "http://gpu-server:11434", "model": "qwen3:14b", "use_proxy": false}}}"#).unwrap();
+        let s = Settings::load_over(store, defaults_from(|_| None));
+        let cfg = s.get();
+        assert_eq!((cfg.providers["ollama"].url.as_str(), cfg.providers["ollama"].model.as_str(), cfg.num_ctx),
+                   ("http://gpu-server:11434", "qwen3:14b", 8192), "the known providers and options load");
+        assert_eq!(cfg.provider, "ollama", "an unknown chosen provider keeps the default");
+        assert!(s.load_error.as_deref().is_some_and(|e| e.contains("newer version") && e.contains("mistral")), "{:?}", s.load_error);
     }
 
     #[test]
