@@ -1,5 +1,5 @@
 //! LLM providers: Ollama (native /api/chat), Anthropic Claude (native Messages API) and OpenAI ChatGPT,
-//! Google Gemini and Moonshot Kimi (OpenAI-compatible /chat/completions).
+//! Google Gemini, Moonshot Kimi and a custom server (OpenAI-compatible /chat/completions).
 //!
 //! History is stored in one neutral format and converted per provider, so the provider can change
 //! mid-conversation:
@@ -10,7 +10,7 @@
 //! `raw` keeps a provider's own reply blocks (Claude's thinking blocks) to send back unchanged within the
 //! same turn; earlier turns are rebuilt from the neutral fields.
 
-use crate::settings::{provider_info, temperature_rule, Config, TempRule};
+use crate::settings::{provider_info, temperature_rule, Config, TempRule, CUSTOM};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
@@ -58,8 +58,25 @@ pub struct Backend {
     client: reqwest::blocking::Client,
 }
 
-fn host_of(url: &str) -> &str {
+pub(crate) fn host_of(url: &str) -> &str {
     url.split('/').nth(2).unwrap_or(url)
+}
+
+/// The API base of an OpenAI-compatible server address: the address itself, or the address without the
+/// endpoint when the full chat URL was entered (".../v1/chat/completions" → ".../v1"), which is how
+/// enterprise AI platforms usually give it.
+pub fn openai_base(url: &str) -> &str {
+    let u = url.trim_end_matches('/');
+    u.strip_suffix("/chat/completions").unwrap_or(u)
+}
+
+/// A refusal of the request's tools: vLLM without tool calling switched on ("\"auto\" tool choice requires
+/// --enable-auto-tool-choice and --tool-call-parser to be set"), or a model the server runs without tools.
+fn tools_refused(body: &str) -> bool {
+    let b = body.to_ascii_lowercase();
+    ["tool choice", "tool_choice", "tool-call-parser", "tool call parser", "tool calling", "function calling",
+     "not support tools", "n't support tools", "tools are not supported", "tools is not supported"]
+        .iter().any(|p| b.contains(p))
 }
 
 /// Chat-capable models from an Ollama /api/tags response, as (name, label), sorted by name.
@@ -202,6 +219,22 @@ mod tests {
     }
 
     #[test]
+    fn custom_server_addresses() {
+        assert_eq!(openai_base("https://ai.example.com/v1/chat/completions"), "https://ai.example.com/v1", "the full endpoint");
+        assert_eq!(openai_base("https://ai.example.com/v1/chat/completions/"), "https://ai.example.com/v1");
+        assert_eq!(openai_base("https://ai.example.com/v1/"), "https://ai.example.com/v1", "the base");
+        assert_eq!(openai_base("https://ai.example.com/chat/completions"), "https://ai.example.com", "a legacy address without /v1");
+        assert_eq!(openai_base("http://gpu-server:8000/v1"), "http://gpu-server:8000/v1");
+        assert_eq!(openai_base("https://ai.example.com/v1/completions"), "https://ai.example.com/v1/completions", "only the chat endpoint");
+
+        // vLLM started without tool calling, and similar refusals.
+        assert!(tools_refused(r#"{"object":"error","message":"\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"}"#));
+        assert!(tools_refused("This model does not support tools."));
+        assert!(tools_refused("Function calling is not enabled for this deployment"));
+        assert!(!tools_refused(r#"{"error": "Model not configured"}"#) && !tools_refused("maximum context length is 32768 tokens"));
+    }
+
+    #[test]
     fn openai_model_rules() {
         use crate::settings::openai_fixed_temperature;
         assert!(openai_fixed_temperature("gpt-5.1") && openai_fixed_temperature("o3") && openai_fixed_temperature("o4-mini"));
@@ -277,6 +310,14 @@ impl Backend {
     pub fn new(cfg: &Config) -> Result<Self, LlmError> {
         let info = provider_info(&cfg.provider).ok_or_else(|| LlmError(format!("Unknown provider {}", cfg.provider)))?;
         let p = cfg.active();
+        if p.url.trim().is_empty() {
+            return Err(LlmError(format!("No server address set for {}. Open Settings → Chat model and enter it.", info.label)));
+        }
+        let url = p.url.trim().trim_end_matches('/');
+        let url = match cfg.provider.as_str() {
+            "ollama" | "anthropic" => url,
+            _ => openai_base(url),
+        };
         let mut b = reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(10));
         if !p.use_proxy {
             b = b.no_proxy(); // local/intranet Ollama: bypass any corporate proxy
@@ -294,7 +335,7 @@ impl Backend {
             provider: cfg.provider.clone(),
             label: info.label,
             local: info.local,
-            url: p.url.trim_end_matches('/').to_string(),
+            url: url.to_string(),
             model: p.model.clone(),
             api_key: p.api_key.clone(),
             cfg: cfg.clone(),
@@ -306,10 +347,19 @@ impl Backend {
         self.provider == "ollama"
     }
 
+    fn is_custom(&self) -> bool {
+        self.provider == CUSTOM
+    }
+
     fn send(&self, req: reqwest::blocking::RequestBuilder, timeout: u64) -> Result<Value, LlmError> {
+        self.send_status(req, timeout).map_err(|(_, e)| e)
+    }
+
+    /// Like `send`, with the HTTP status of a refused request (None when the server didn't answer).
+    fn send_status(&self, req: reqwest::blocking::RequestBuilder, timeout: u64) -> Result<Value, (Option<u16>, LlmError)> {
         let who = self.label;
         let resp = req.timeout(Duration::from_secs(timeout)).send().map_err(|e| {
-            if e.is_timeout() {
+            (None, if e.is_timeout() {
                 LlmError(format!("{who} did not answer within {timeout}s."))
             } else {
                 // Walk the source chain for the useful part (DNS, refused, TLS...).
@@ -320,22 +370,26 @@ impl Backend {
                     src = s.source();
                 }
                 LlmError(format!("Cannot reach {who} at {} ({msg}).", host_of(&self.url)))
-            }
+            })
         })?;
         let status = resp.status();
         let text = resp.text().unwrap_or_default();
         if !status.is_success() {
-            let hint = match status.as_u16() {
+            let code = status.as_u16();
+            let hint = match code {
+                400 if self.is_custom() && tools_refused(&text) => " (the server doesn't accept tool calls, which the assistant needs \
+                    to search and read your mail: ask its administrators to turn tool calling on, or choose a model that supports it)",
                 401 => " (API key rejected)",
                 403 => " (access denied)",
+                404 if self.is_custom() => " (check the server address and the model name in Settings)",
                 429 => " (rate limit or quota reached)",
                 529 => " (the service is overloaded; try again shortly)",
                 _ => "",
             };
             let detail: String = text.chars().take(500).collect();
-            return Err(LlmError(format!("{who} returned HTTP {}{hint}: {detail}", status.as_u16())));
+            return Err((Some(code), LlmError(format!("{who} returned HTTP {code}{hint}: {detail}"))));
         }
-        serde_json::from_str(&text).map_err(|e| LlmError(format!("{who} sent an unreadable answer: {e}")))
+        serde_json::from_str(&text).map_err(|e| (None, LlmError(format!("{who} sent an unreadable answer: {e}"))))
     }
 
     fn is_anthropic(&self) -> bool {
@@ -349,8 +403,12 @@ impl Backend {
         Ok(&self.api_key)
     }
 
-    fn auth(&self) -> Result<String, LlmError> {
-        Ok(format!("Bearer {}", self.key()?))
+    /// The request with the API key as a Bearer token. A custom server may need no key: then none is sent.
+    fn with_key(&self, req: reqwest::blocking::RequestBuilder) -> Result<reqwest::blocking::RequestBuilder, LlmError> {
+        if self.api_key.is_empty() && self.is_custom() {
+            return Ok(req);
+        }
+        Ok(req.header("Authorization", format!("Bearer {}", self.key()?)))
     }
 
     fn anthropic_get(&self, path: &str) -> Result<reqwest::blocking::RequestBuilder, LlmError> {
@@ -514,6 +572,9 @@ impl Backend {
 
     /// `json_mode`: ask Ollama for strict JSON output (other providers are parsed leniently).
     pub fn complete_with(&self, system: &str, history: &[Value], tools: &[Value], json_mode: bool) -> Result<Completion, LlmError> {
+        if self.model.trim().is_empty() {
+            return Err(LlmError(format!("No model chosen for {}. Open Settings → Chat model, press ⟳ Refresh and pick one.", self.label)));
+        }
         if self.is_ollama() {
             let mut messages = vec![json!({"role": "system", "content": system})];
             messages.extend(Self::ollama_wire(history));
@@ -550,9 +611,10 @@ impl Backend {
 
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend(Self::openai_wire(history));
-        if self.provider == "openai" {
+        // Not part of OpenAI's tool message, so a custom server (which follows OpenAI's schema) may refuse it too.
+        if self.provider == "openai" || self.is_custom() {
             for m in messages.iter_mut().filter(|m| m["role"] == "tool") {
-                m.as_object_mut().expect("message").remove("name"); // not part of OpenAI's tool message
+                m.as_object_mut().expect("message").remove("name");
             }
         }
         let mut payload = json!({"model": self.model, "messages": messages, "stream": false});
@@ -563,8 +625,7 @@ impl Backend {
         if !tools.is_empty() {
             payload["tools"] = json!(openai_tools(tools)); // an empty list is rejected by some providers
         }
-        let req = self.client.post(format!("{}/chat/completions", self.url))
-            .header("Authorization", self.auth()?).json(&payload);
+        let req = self.with_key(self.client.post(format!("{}/chat/completions", self.url)))?.json(&payload);
         let data = self.send(req, 300)?;
         let Some(msg) = data["choices"].get(0).map(|c| &c["message"]) else {
             let s: String = data.to_string().chars().take(300).collect();
@@ -606,8 +667,7 @@ impl Backend {
         if let TempRule::Range(_) = temperature_rule(&self.provider, &self.model) {
             payload["temperature"] = json!(0);
         }
-        let req = self.client.post(format!("{}/chat/completions", self.url))
-            .header("Authorization", self.auth()?).json(&payload);
+        let req = self.with_key(self.client.post(format!("{}/chat/completions", self.url)))?.json(&payload);
         let data = self.send(req, 120)?;
         match data["choices"].get(0) {
             Some(c) => Ok(c["message"]["content"].as_str().unwrap_or("").to_string()),
@@ -663,12 +723,17 @@ impl Backend {
     /// Chat models as (name, label). For Ollama, embedding-only models are left out (they can't chat) and
     /// the label shows the size and whether the model can call tools, from /api/tags.
     pub fn list_models_labelled(&self) -> Result<Vec<(String, String)>, LlmError> {
+        self.models().map_err(|(_, e)| e)
+    }
+
+    /// `list_models_labelled`, with the HTTP status of a refusal.
+    fn models(&self) -> Result<Vec<(String, String)>, (Option<u16>, LlmError)> {
         if self.is_ollama() {
-            let data = self.send(self.client.get(format!("{}/api/tags", self.url)), 8)?;
+            let data = self.send_status(self.client.get(format!("{}/api/tags", self.url)), 8)?;
             return Ok(ollama_chat_models(&data));
         }
         if self.is_anthropic() {
-            let data = self.send(self.anthropic_get("/models?limit=1000")?, 15)?;
+            let data = self.send_status(self.anthropic_get("/models?limit=1000").map_err(|e| (None, e))?, 15)?;
             let mut models: Vec<(String, String)> = data["data"].as_array().into_iter().flatten().filter_map(|m| {
                 let id = m["id"].as_str()?.to_string();
                 let label = m["display_name"].as_str().map(|d| format!("{d} · {id}")).unwrap_or_else(|| id.clone());
@@ -677,7 +742,8 @@ impl Backend {
             models.sort();
             return Ok(models);
         }
-        let data = self.send(self.client.get(format!("{}/models", self.url)).header("Authorization", self.auth()?), 15)?;
+        let req = self.with_key(self.client.get(format!("{}/models", self.url))).map_err(|e| (None, e))?;
+        let data = self.send_status(req, 15)?;
         let mut models: Vec<String> = data["data"].as_array().map(|ms| ms.iter()
             .filter_map(|m| m["id"].as_str().map(|s| s.trim_start_matches("models/").to_string()))
             .filter(|id| self.provider != "openai" || openai_chat_model(id)).collect())
@@ -686,9 +752,38 @@ impl Backend {
         Ok(models.into_iter().map(|m| (m.clone(), m)).collect())
     }
 
+    /// For a server without a model list: whether its chat endpoint is there. An empty request generates
+    /// nothing: a real endpoint refuses it (400, 422) or asks for a valid key (401), while an address with
+    /// nothing behind it answers 404.
+    fn probe_chat(&self) -> Result<(), LlmError> {
+        let endpoint = format!("{}/chat/completions", self.url);
+        match self.send_status(self.with_key(self.client.post(&endpoint))?.json(&json!({})), 15) {
+            Ok(_) | Err((Some(400 | 422), _)) => Ok(()),
+            Err((Some(404), _)) => Err(LlmError(format!("Nothing answers at {endpoint} (HTTP 404). Check the server address in Settings."))),
+            Err((_, e)) => Err(e),
+        }
+    }
+
     pub fn health(&self) -> Value {
-        let info = json!({"provider": self.provider, "label": self.label, "model": self.model, "local": self.local});
-        match self.list_models_labelled() {
+        let info = json!({"provider": self.provider, "label": self.label, "model": self.model, "local": self.local,
+                          "host": host_of(&self.url)});
+        let listed = match self.models() {
+            // Some servers have no model list (API gateways, or an address without /v1): the chat may still work.
+            Err((Some(404 | 405), _)) if self.is_custom() => match self.probe_chat() {
+                Ok(()) => {
+                    let mut v = info;
+                    v["ok"] = json!(true);
+                    v["no_model_list"] = json!(true);
+                    v["model_installed"] = json!(!self.model.trim().is_empty());
+                    v["models"] = json!([]);
+                    v["model_labels"] = json!({});
+                    return v;
+                }
+                Err(e) => Err(e),
+            },
+            other => other.map_err(|(_, e)| e),
+        };
+        match listed {
             Ok(models) => {
                 let installed = models.iter().any(|(n, _)| *n == self.model);
                 let mut v = info;

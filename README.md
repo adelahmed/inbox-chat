@@ -8,8 +8,9 @@ mail and have replies, forwards and new emails prepared for you.
 **It never sends email.** Everything it writes is saved in your mailbox's **Drafts** folder; you review and
 send from Outlook yourself.
 
-You choose the model: a local [Ollama](https://ollama.com) model (mail stays on your network) or a cloud
-LLM: OpenAI ChatGPT, Anthropic Claude, Google Gemini or Moonshot Kimi.
+You choose the model: a local [Ollama](https://ollama.com) model (mail stays on your network), a cloud
+LLM (OpenAI ChatGPT, Anthropic Claude, Google Gemini or Moonshot Kimi), or your organisation's own
+OpenAI-compatible AI server — see [Custom LLM](#custom-llm-your-organisations-own-ai-server).
 
 ## Download
 
@@ -115,13 +116,14 @@ learning, without Outlook installed. On-premises Exchange (2013 SP1 or later) on
 | Anthropic Claude           | `https://api.anthropic.com/v1`                            | `claude-opus-5-5`      | `ANTHROPIC_API_KEY` |
 | Google Gemini              | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash`     | `GEMINI_API_KEY`    |
 | Moonshot Kimi              | `https://api.moonshot.ai/v1`                              | `kimi-k3`              | `MOONSHOT_API_KEY`  |
+| Custom LLM (your server)   | the one you enter                                           | from the server's list   | `CUSTOM_LLM_API_KEY` (optional) |
 
 The **Model** box lists the models the server offers (for Ollama: chat models only, with their size and
 whether they can call tools — the assistant needs tools). API keys are encrypted with Windows DPAPI for
 your Windows account and never shown to the window.
 
 **Temperature** is set per provider (default 0.2), within the range each service accepts: 0–2 for Ollama,
-OpenAI and Gemini, 0–1 for Kimi. Where the service or model fixes it, the field is greyed out with the
+OpenAI, Gemini and Custom LLM, 0–1 for Kimi. Where the service or model fixes it, the field is greyed out with the
 reason and no temperature is sent: Claude, Moonshot Kimi (its current models accept only 1), OpenAI's
 GPT-5 and o-series, and Gemini 3 and later. Settings from 0.4 and earlier had one temperature for all
 providers; it carries over to each.
@@ -129,11 +131,30 @@ providers; it carries over to each.
 > **Privacy.** With a cloud provider, the emails the assistant reads to answer you — and, if automatic
 > suggestions are on, each email you open — are sent to that provider. Settings shows a warning and the
 > header a **cloud** badge. Check your organisation's data policy before using a cloud provider with
-> work mail; use Ollama to keep mail on your network.
+> work mail; use Ollama to keep mail on your network. With **Custom LLM**, the same goes to the server
+> you entered and nowhere else; the header shows a **server** badge (its address on hover).
 >
 > **Voice input** goes to the speech-to-text service chosen under *Settings → Voice input*, whichever
 > provider answers the chat: your Ollama server (in-house) or Google Gemini (cloud). See
 > [Voice input](#voice-input).
+
+### Custom LLM: your organisation's own AI server
+
+Organisations that run their own AI platform — on premises or in a national (sovereign) cloud — usually
+give staff an inference URL and an API key. **Custom LLM** connects to any server that speaks the OpenAI
+chat API (`/chat/completions` with tools and a Bearer key): vLLM, an enterprise AI gateway, LiteLLM and
+most sovereign-AI platforms.
+
+- **Server URL:** paste it as you received it — the full endpoint (`https://ai.example.com/v1/chat/completions`)
+  or its base (`https://ai.example.com/v1`). The model list comes from `…/models`; a server without one
+  still works if you type the model name.
+- **API key:** optional; with none, no `Authorization` header is sent. Stored like the other keys.
+- **The model must support tool calling** — the assistant reads mail through tools. On vLLM that means
+  `--enable-auto-tool-choice` with the model's `--tool-call-parser`; a server that refuses tools gets a
+  message saying so. `outlook-selftest --llm-tools` checks a saved setup with a made-up question (no
+  mail is sent).
+- There is no default address or model. Administrators can preset them with `CUSTOM_LLM_URL`,
+  `CUSTOM_LLM_MODEL` and `CUSTOM_LLM_API_KEY`, or hand out a [settings file](#settings-files).
 
 ## Voice input
 
@@ -221,8 +242,8 @@ you open it. Switching mailboxes (Outlook ↔ Exchange, or another account) clea
 previous one.
 
 Environment variables can preset defaults (saved settings take precedence): `INBOX_CHAT_PROVIDER`,
-`OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_THINK`, `OLLAMA_USE_PROXY`, the API key
-variables above, `INBOX_CHAT_USER`, `INBOX_CHAT_CA_BUNDLE` (a PEM root CA for TLS-inspecting proxies)
+`OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_THINK`, `OLLAMA_USE_PROXY`, `CUSTOM_LLM_URL`,
+`CUSTOM_LLM_MODEL`, the API key variables above, `INBOX_CHAT_USER`, `INBOX_CHAT_CA_BUNDLE` (a PEM root CA for TLS-inspecting proxies)
 and `INBOX_CHAT_DEMO=1` (same as `--demo`).
 
 ## Build from source
@@ -237,7 +258,12 @@ cargo run --bin outlook-selftest          # read-only checks against your real O
 cargo run --bin outlook-selftest -- --bodies   # what the reading pane gets for recent Inbox items (counts only)
 cargo run --bin outlook-selftest -- --ews     # the same read-only checks on the Exchange mailbox signed in under Mailbox
 cargo run --bin outlook-selftest -- --voice clip.wav   # transcribe a 16-bit PCM WAV with your saved voice settings
+cargo run --bin outlook-selftest -- --llm-tools  # can the saved chat provider use tools? (a made-up question, no mail)
 ```
+
+**CI.** Every push runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (tests and a build); on a
+branch other than `main` the run also keeps the debug `inbox-chat.exe` and `outlook-selftest.exe` for 14
+days (*Actions → the run → Artifacts*), to try a change on a PC that can't build it.
 
 **Releases.** Pushing a tag that matches the version in `Cargo.toml` (e.g. `v0.5.0`) runs
 [`.github/workflows/release.yml`](.github/workflows/release.yml): tests, a release build, and a GitHub
@@ -270,7 +296,9 @@ to the newest one.
 - **"A program is trying to access e-mail…"**: Outlook's object-model guard, set by IT policy.
 - **LLM status is red:** start Ollama or fix its URL; for cloud providers check the key and, on a
   corporate network, tick *Use proxy* (a PAC-only proxy needs its address typed in). For TLS errors
-  behind an inspecting proxy, set `INBOX_CHAT_CA_BUNDLE`.
+  behind an inspecting proxy, set `INBOX_CHAT_CA_BUNDLE`. For Custom LLM, *Nothing answers at …* means
+  the address is wrong and *HTTP 401* the key; *"the server doesn't accept tool calls"* means tool calling
+  is off on the server (see [Custom LLM](#custom-llm-your-organisations-own-ai-server)).
 - **The microphone doesn't work:** Settings → Voice input → *Check the microphone…* checks Windows' privacy switches
   (and IT policy), lets you pick the microphone to use and tests the sound level without recording.
   Windows Settings → Privacy & security → Microphone: turn on *Microphone access* and *Let desktop apps

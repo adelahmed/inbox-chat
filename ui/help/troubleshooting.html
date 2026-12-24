@@ -70,6 +70,9 @@
     accept connections from the network.</li>
   <li><b>Cloud provider:</b> check the API key and that your account has credit. On a company network, tick
     <span class="ui">Use proxy</span>; if Windows uses an automatic proxy script, type the proxy address yourself.</li>
+  <li><b>Custom LLM:</b> check the address with the team that runs the server (the full chat endpoint or its base both work), the API key,
+    and the proxy: ticked for a server on the internet, unticked for one on your own network. <i>Nothing answers at …</i> means the
+    address is wrong; <i>HTTP 401</i> means the key is.</li>
   <li><b>Certificate (TLS) errors</b> on a company network that inspects secure connections: set <code>INBOX_CHAT_CA_BUNDLE</code> to your
     company's root certificate (PEM file). See <a href="config.html#advanced">start options</a>.</li>
 </ul>
@@ -77,6 +80,14 @@
 <p>The data file was copied from another PC or Windows account, where the key was encrypted. Enter the key again in Settings and save.</p>
 <h3>The assistant doesn't look at my mail, or invents answers</h3>
 <p>Choose a model that can use tools (the Model list shows this for Ollama). Very small models struggle; try a larger one.</p>
+<h3 id="custom-tools">Custom LLM: “the server doesn't accept tool calls”</h3>
+<p>The server, or the model on it, has tool calling turned off. The assistant needs tools to search and read your mail, so ask the team
+  that runs the server to turn it on for that model (for vLLM: <code>--enable-auto-tool-choice</code> and the model's
+  <code>--tool-call-parser</code>), or pick another model. The ✨ summary panel keeps working meanwhile, because it needs no tools.
+  If the model replies with text that looks like code instead of reading your mail, the cause is the same.</p>
+<h3>Custom LLM: “this server doesn't list its models”</h3>
+<p>Some servers have no model list. Type the model name the server's team gave you in <span class="ui">Model</span> and save. If you
+  entered an address without <code>/v1</code>, try adding it: the list is often there.</p>
 <h3>Answers are slow</h3>
 <ul>
   <li>Local models depend on your hardware. Try a smaller model, set <span class="ui">Reasoning</span> to <i>Off</i>, or lower the

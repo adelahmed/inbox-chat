@@ -1,8 +1,10 @@
 name: CI
 
+# Every branch: tests and a build. A branch other than main also keeps the built programs for 14 days
+# (Actions → the run → Artifacts), to try a change on a PC that can't build it.
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 
 permissions:
@@ -19,3 +21,12 @@ jobs:
         run: cargo test --lib --locked
       - name: Build
         run: cargo build --bins --locked
+      # Debug builds: the app (it shows a console window next to it) and outlook-selftest.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        with:
+          name: InboxChat-debug
+          path: |
+            target/debug/inbox-chat.exe
+            target/debug/outlook-selftest.exe
+          retention-days: 14

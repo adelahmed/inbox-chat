@@ -26,7 +26,7 @@
     <li><a href="#mailbox">صندوق بريدك: Outlook أو Exchange</a></li>
     <li><a href="#llm">اختيار نموذج الذكاء الاصطناعي</a></li>
     <li><a href="#ollama">إعداد Ollama</a></li>
-    <li><a href="#cloud">استخدام مزوّد سحابي</a></li>
+    <li><a href="#cloud">استخدام مزوّد سحابي أو خادم الذكاء الاصطناعي في جهتك</a></li>
     <li><a href="#connection">قائمة النماذج والوسيط والخيارات</a></li>
     <li><a href="#voice">الإدخال الصوتي</a></li>
     <li><a href="#profile">الملف الشخصي: معلومات عنك</a></li>
@@ -90,11 +90,13 @@
   <tr><td><b>Anthropic Claude</b></td><td>سحابي</td><td><code>https://api.anthropic.com/v1</code></td><td><code>claude-opus-5-5</code></td></tr>
   <tr><td><b>Google Gemini</b></td><td>سحابي</td><td><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td><td><code>gemini-2.5-flash</code></td></tr>
   <tr><td><b>Moonshot Kimi</b></td><td>سحابي</td><td><code>https://api.moonshot.ai/v1</code></td><td><code>kimi-k3</code></td></tr>
+  <tr><td><b>Custom LLM</b></td><td>خادم جهتك</td><td>العنوان الذي تُدخله (<a href="#custom">أدناه</a>)</td><td>تختاره من قائمة الخادم</td></tr>
 </table>
 <div class="callout warn"><span class="t">السحابي يعني أن بريدك يغادر شبكتك.</span>
   مع المزوّد السحابي يرسل التطبيق إلى تلك الشركة الرسائلَ التي يقرؤها المساعد ليجيبك، وكلَّ رسالة تفتحها ما دامت الاقتراحات التلقائية
   مفعّلة. تعرض نافذة الإعدادات تحذيراً، ويعرض الشريط العلوي شارة <b>cloud</b>. راجع أنظمة جهتك قبل استخدام مزوّد سحابي مع بريد العمل،
-  أما Ollama فيُبقي كل شيء على أجهزتك.</div>
+  أما Ollama فيُبقي كل شيء على أجهزتك. ومع <span class="ui">Custom LLM</span> يرسل التطبيق الرسائل نفسها إلى الخادم الذي تُدخل عنوانه:
+  تذكره نافذة الإعدادات، ويعرض الشريط العلوي شارة <b>server</b>.</div>
 <p>انقر <span class="ui">Save</span> عند الانتهاء. يتحول ضوء <b>LLM</b> في الشريط العلوي إلى الأخضر عندما يستجيب النموذج.</p>
 
 <h2 id="ollama">3. إعداد Ollama</h2>
@@ -107,7 +109,7 @@
   <li><b>اختر النموذج</b> من القائمة واحفظ.</li>
 </ol>
 
-<h2 id="cloud">4. استخدام مزوّد سحابي</h2>
+<h2 id="cloud">4. استخدام مزوّد سحابي أو خادم الذكاء الاصطناعي في جهتك</h2>
 <ol class="steps">
   <li><b>أنشئ مفتاح API</b> من لوحة المطورين لدى المزوّد: OpenAI أو Anthropic أو Google AI Studio أو Moonshot. وقد يترتب على الاستخدام رسوم.</li>
   <li><b>في الإعدادات</b> اختر المزوّد، والصق المفتاح في <span class="ui">API key</span>.</li>
@@ -115,6 +117,22 @@
 </ol>
 <div class="callout ok"><span class="t">مفتاحك محمي.</span> يحفظه التطبيق مشفّراً بآلية Windows لحساب المستخدم الخاص بك، ولا يعرضه في النافذة مرة
   أخرى سوى أحرفه الأخيرة، ولا يرسله إلا إلى ذلك المزوّد. ويحذفه زر <span class="ui">Remove</span>.</div>
+<h3 id="custom">خادم الذكاء الاصطناعي الخاص بجهتك (<span class="en">Custom LLM</span>)</h3>
+<p>تشغّل جهات كثيرة منصة ذكاء اصطناعي خاصة بها، في مقرها أو في سحابة وطنية، وتعطي موظفيها <b>عنوان استدلال</b> و<b>مفتاح API</b>.
+  ويتصل <span class="ui">Custom LLM</span> بأي خادم يدعم واجهة المحادثة من OpenAI (<code>/chat/completions</code>)، مثل vLLM أو بوابة ذكاء
+  اصطناعي مؤسسية أو منصة ذكاء اصطناعي سيادية.</p>
+<ol class="steps">
+  <li><b>احصل على البيانات</b> من الفريق الذي يدير الخادم: عنوانه، ومفتاح API إن كان يطلب مفتاحاً، والنماذج التي تدعم الأدوات.</li>
+  <li><b>في الإعدادات</b> اختر <span class="ui">Custom LLM</span>، والصق العنوان في <span class="ui">Server URL</span> كما وصلك: العنوان الكامل
+    لنقطة المحادثة مثل <code>https://ai.example.com/v1/chat/completions</code>، أو أساسه <code>https://ai.example.com/v1</code>. ويقبل التطبيق
+    الصيغتين.</li>
+  <li><b>الصق مفتاح API</b>، واتركه فارغاً إن كان الخادم لا يطلب مفتاحاً، فلا يرسل التطبيق حينئذ أي مفتاح.</li>
+  <li><b>اختر النموذج</b>. يجلب التطبيق القائمة من الخادم، وتعرض النماذج التي يتيحها مفتاحك. وإذا لم يوفّر الخادم قائمة فاكتب اسم النموذج.</li>
+  <li><b>الوسيط</b>: فعّل <span class="ui">Use proxy</span> لخادم على الإنترنت تصله عبر وسيط الشركة، وألغِ تفعيله لخادم داخل شبكتك. ثم احفظ.</li>
+</ol>
+<div class="callout tip"><span class="t">يجب أن يدعم النموذج الأدوات.</span> يبحث المساعد في بريدك ويقرؤه عبر الأدوات، لذا يجب أن يفعّل الخادم
+  استدعاء الأدوات للنموذج (في vLLM: <code>--enable-auto-tool-choice</code> مع <code>--tool-call-parser</code> المناسب للنموذج). وإن لم يفعّله
+  توقفت المحادثة برسالة «<span class="en">the server doesn't accept tool calls</span>»، وتستمر لوحة الملخص ✨ في العمل لأنها لا تحتاج إلى الأدوات.</div>
 
 <h2 id="connection">5. قائمة النماذج والوسيط والخيارات</h2>
 <table>
@@ -124,13 +142,13 @@
     تحميل القائمة يمكنك كتابة اسم النموذج.</td></tr>
   <tr><td><span class="ui">Proxy</span><br>الخادم الوسيط</td><td>في شبكات الشركات يمر الاتصال بالإنترنت غالباً عبر خادم وسيط. فعّل
     <span class="ui">Use proxy</span> لاستخدام إعدادات Windows، أو اكتب عنواناً مثل <code>http://proxy:8080</code>، وهذا ضروري إذا كان Windows
-    يستخدم نص إعداد تلقائي للوسيط. يستخدم المزوّدون السحابيون الوسيط افتراضياً، بخلاف Ollama داخل شبكتك.</td></tr>
+    يستخدم نص إعداد تلقائي للوسيط. يستخدم المزوّدون السحابيون و<span class="ui">Custom LLM</span> الوسيط افتراضياً، بخلاف Ollama داخل شبكتك.</td></tr>
   <tr><td><span class="ui">Context window</span><br>نافذة السياق<br><span class="muted">(Ollama فقط)</span></td><td>مقدار النص الذي يستطيع
     النموذج النظر فيه دفعة واحدة (الافتراضي 16384). تتيح القيم الأكبر قراءة مراسلات أطول، لكنها تحتاج إلى ذاكرة ووقت أكثر.</td></tr>
   <tr><td><span class="ui">Reasoning</span><br>التفكير<br><span class="muted">(Ollama فقط)</span></td><td>للنماذج التي «تفكر» قبل الإجابة:
     <span class="en">Off</span> أسرع، و<span class="en">On</span> قد يكون أدق، و<span class="en">Model default</span> يترك القرار للنموذج.</td></tr>
   <tr><td><span class="ui">Temperature</span><br>درجة العشوائية</td><td>لكل مزوّد قيمته الخاصة (الافتراضية 0.2). القيم الأقل أكثر دقة وثباتاً،
-    وتناسب القيمة 0.2 أعمال البريد. ويتبع المدى الخدمةَ: من 0 إلى 2 في Ollama وOpenAI وGemini، ومن 0 إلى 1 في Kimi. ويُظهر التطبيق الحقل
+    وتناسب القيمة 0.2 أعمال البريد. ويتبع المدى الخدمةَ: من 0 إلى 2 في Ollama وOpenAI وGemini و<span class="en">Custom LLM</span>، ومن 0 إلى 1 في Kimi. ويُظهر التطبيق الحقل
     رمادياً ويكتب السبب تحته عندما تحدد الخدمة أو النموذج درجة العشوائية بنفسه: Claude، و<span class="en">Moonshot Kimi</span> (لا تقبل نماذجه
     الحالية إلا 1)، ونماذج GPT-5 وسلسلة o من OpenAI، وGemini 3 وما بعده. ولا يرسل التطبيق حينئذ أي قيمة.</td></tr>
 </table>
@@ -274,11 +292,12 @@
   <tr><th>الخيار</th><th>الأثر</th></tr>
   <tr><td><code>--demo</code> أو <code>INBOX_CHAT_DEMO=1</code></td><td>صندوق بريد تجريبي؛ لا يتعامل التطبيق مع Outlook ولا Exchange، ولا يحفظ شيئاً.</td></tr>
   <tr><td><code>INBOX_CHAT_DB</code></td><td>المسار الكامل لملف البيانات بدلاً من الملف القياسي (راجع <a href="data.html#move">البيانات والخصوصية</a>).</td></tr>
-  <tr><td><code>INBOX_CHAT_PROVIDER</code></td><td>إحدى القيم: <code>ollama</code> أو <code>openai</code> أو <code>anthropic</code> أو <code>gemini</code> أو <code>kimi</code>.</td></tr>
+  <tr><td><code>INBOX_CHAT_PROVIDER</code></td><td>إحدى القيم: <code>ollama</code> أو <code>openai</code> أو <code>anthropic</code> أو <code>gemini</code> أو <code>kimi</code> أو <code>custom</code>.</td></tr>
   <tr><td><code>OLLAMA_URL</code>، <code>OLLAMA_MODEL</code></td><td>عنوان خادم Ollama والنموذج.</td></tr>
   <tr><td><code>OLLAMA_NUM_CTX</code>، <code>OLLAMA_THINK</code>، <code>OLLAMA_USE_PROXY</code></td><td>نافذة السياق، والتفكير (<code>true</code>/<code>false</code>)،
     واستخدام الوسيط (<code>true</code>/<code>false</code>).</td></tr>
-  <tr><td><code>OPENAI_API_KEY</code>، <code>ANTHROPIC_API_KEY</code>،<br><code>GEMINI_API_KEY</code>، <code>MOONSHOT_API_KEY</code></td><td>مفاتيح API،
+  <tr><td><code>CUSTOM_LLM_URL</code>، <code>CUSTOM_LLM_MODEL</code></td><td>عنوان خادم <span class="en">Custom LLM</span> ونموذجه، ليضبطهما المسؤولون مسبقاً.</td></tr>
+  <tr><td><code>OPENAI_API_KEY</code>، <code>ANTHROPIC_API_KEY</code>،<br><code>GEMINI_API_KEY</code>، <code>MOONSHOT_API_KEY</code>،<br><code>CUSTOM_LLM_API_KEY</code></td><td>مفاتيح API،
     إن كنت تفضّل عدم حفظها في التطبيق.</td></tr>
   <tr><td><code>INBOX_CHAT_USER</code></td><td>اسمك، كما في الإعدادات.</td></tr>
   <tr><td><code>INBOX_CHAT_CA_BUNDLE</code></td><td>ملف PEM يحتوي الشهادة الجذرية لجهتك، للشبكات التي تفحص الاتصالات الآمنة.</td></tr>

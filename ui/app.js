@@ -1063,12 +1063,15 @@
   });
 
   // ------------------------------------------------------------------ status
+  /// Where mail goes with the chat provider: the service's name, or a custom server's address.
+  const llmWhere = () => (llmInfo.provider === "custom" ? `your AI server (${llmInfo.host || "address not set"})` : llmInfo.label);
+
   function updatePrivacy() {
     const p = $("privacy");
     if (!p || !llmInfo) return;
     p.textContent = llmInfo.local
       ? `Reads ${onExchange() ? "your Exchange mailbox" : "Outlook on this PC"} with your local model. Replies go to Drafts and are never sent.`
-      : `Emails the assistant reads are sent to ${llmInfo.label}. Replies go to Drafts and are never sent.`;
+      : `Emails the assistant reads are sent to ${llmWhere()}. Replies go to Drafts and are never sent.`;
   }
 
   async function health() {
@@ -1085,7 +1088,11 @@
       set("st-llm", l.ok && l.model_installed, !l.ok ? l.error : (l.model_installed ? `${l.label} · ${l.model}` : `${l.label}: model ${l.model} not offered`));
       el.querySelector(".lbl").textContent = `${l.label} · ${l.model}`;
       el.querySelector(".cloud")?.remove();
-      if (!l.local) el.insertAdjacentHTML("beforeend", '<span class="cloud" title="Mail content is sent to this cloud service">cloud</span>');
+      if (l.provider === "custom") {
+        el.insertAdjacentHTML("beforeend", `<span class="cloud" title="Mail content is sent to ${esc(l.host || "your AI server")}">server</span>`);
+      } else if (!l.local) {
+        el.insertAdjacentHTML("beforeend", '<span class="cloud" title="Mail content is sent to this cloud service">cloud</span>');
+      }
       updatePrivacy();
       const w = $("storage-warning");
       w.hidden = !h.storage_warning; w.textContent = h.storage_warning || "";
@@ -1165,18 +1172,29 @@
     $("f-proxy-url").disabled = !d.use_proxy;
     $("f-key").value = d._key_typed || "";
     const hasKey = meta.has_api_key && !d.clear_api_key;
+    // Custom LLM: an organisation's own OpenAI-compatible server, with no default address or model.
+    const custom = name === "custom";
     $("row-key").hidden = !meta.needs_key;
-    $("f-key").placeholder = hasKey ? `Saved (${meta.api_key_hint}) — type to replace` : "Paste your API key";
+    $("f-key").placeholder = hasKey ? `Saved (${meta.api_key_hint}) — type to replace`
+      : custom ? "Paste your API key (leave empty if the server needs none)" : "Paste your API key";
     $("key-clear").hidden = !hasKey;
     $("key-help").textContent = ({
       openai: "From the OpenAI platform (platform.openai.com/api-keys).",
       anthropic: "From the Claude Console (platform.claude.com → API keys).",
       gemini: "From Google AI Studio (aistudio.google.com/apikey).",
       kimi: "From the Moonshot platform (platform.moonshot.ai).",
+      custom: "From your AI platform, usually its portal or the team that runs it. It is sent to this server only.",
     })[name] || "";
-    $("proxy-help").textContent = meta.local ? "Leave off for a local or intranet Ollama server." : "Usually needed on the corporate network to reach the internet.";
+    $("f-url").placeholder = custom ? "https://ai.example.com/v1/chat/completions" : "";
+    $("url-default").hidden = custom;
+    $("url-help").textContent = custom ? "The server's OpenAI-compatible address: the full chat endpoint (…/v1/chat/completions) " +
+      "or its base (…/v1). Ask the team that runs it." : "";
+    $("proxy-help").textContent = custom ? "Tick for a server on the internet reached through the corporate proxy; untick for a server on your own network."
+      : meta.local ? "Leave off for a local or intranet Ollama server." : "Usually needed on the corporate network to reach the internet.";
     $("ollama-only").hidden = name !== "ollama";
-    $("cloud-warn").hidden = meta.local;
+    $("cloud-warn").hidden = meta.local || custom;
+    $("custom-warn").hidden = !custom;
+    customHost();
     document.querySelectorAll(".cloud-name").forEach((n) => { n.textContent = meta.label; });
     $("test-result").textContent = ""; $("test-result").className = "test-result";
     // Set at once (a quick switch to another provider must not carry this value over), refined for the model.
@@ -1186,8 +1204,22 @@
     loadModels();
   }
 
+  /// The Custom LLM warning names the server mail goes to, as its address is typed.
+  function customHost() {
+    const h = hostOf($("f-url").value.trim());
+    $("custom-host-en").textContent = h ? `the server at ${h}` : "the server whose address you enter below";
+    const ar = $("custom-host-ar");
+    if (h) {
+      const b = document.createElement("bdi"); b.dir = "ltr"; b.textContent = h; // an LTR island in the Arabic line
+      ar.replaceChildren("الخادم ", b);
+    } else {
+      ar.textContent = "الخادم الذي تُدخل عنوانه أدناه";
+    }
+  }
+  $("f-url").addEventListener("input", () => { if (currentProv === "custom") customHost(); });
+
   // ---- voice input tab
-  const vEngine = () => (document.querySelector('input[name="v-engine"]:checked') || {}).value || "gemini";
+  const vEngine =() => (document.querySelector('input[name="v-engine"]:checked') || {}).value || "gemini";
   const setVEngine = (v) => document.querySelectorAll('input[name="v-engine"]').forEach((r) => { r.checked = r.value === v; });
   const chatOllamaUrl = () => (currentProv === "ollama" ? $("f-url").value.trim() : draft.ollama.url) || saved.providers.ollama.default_url;
   const voiceServer = () => $("v-ourl").value.trim() || chatOllamaUrl();
@@ -1277,15 +1309,28 @@
   $("v-orefresh").addEventListener("click", loadVoiceModels);
   $("f-key").addEventListener("input", voiceNote);
 
-  // Fill the model dropdown from the provider's server (Ollama /api/tags, Gemini/Kimi /models).
+  // Fill the model dropdown from the provider's server (Ollama /api/tags, the others' /models).
   let modelsToken = 0;
   async function loadModels() {
     const token = ++modelsToken, sel = $("f-model-select"), input = $("f-model"), out = $("test-result");
     const want = currentModel() || draft[currentProv].model;
+    const typeIt = (text, ok) => {
+      sel.hidden = true; input.hidden = false; input.value = want || "";
+      out.textContent = text; out.className = "test-result" + (ok === undefined ? "" : ok ? " ok" : " bad");
+      refreshTempRule();
+    };
+    if (currentProv === "custom" && !$("f-url").value.trim()) {
+      typeIt("Enter the server's address and API key: the model list then loads from the server.");
+      return;
+    }
     out.textContent = "Loading the model list from the server…"; out.className = "test-result";
     try {
       const h = await invoke("test_settings", { patch: fullPatch() });
       if (token !== modelsToken) return;
+      if (h.ok && h.no_model_list) { // the chat endpoint answered, but there is no list to choose from
+        typeIt("Connected, but this server doesn't list its models: type the model name.", true);
+        return;
+      }
       if (!h.ok || !h.models.length) throw new Error(h.ok ? "The server lists no models." : h.error);
       const models = [...h.models].sort((a, b) => a.localeCompare(b));
       sel.replaceChildren(...models.map((m) => new Option((h.model_labels && h.model_labels[m]) || m, m)));
@@ -1318,7 +1363,8 @@
     const order = saved.order || Object.keys(saved.providers);
     $("providers").replaceChildren(...order.map((name) => [name, saved.providers[name]]).map(([name, p]) => {
       const lab = document.createElement("label");
-      lab.innerHTML = `<input type="radio" name="provider" value="${esc(name)}"> ${esc(p.label)}<small>${p.local ? "local / intranet" : "cloud"}</small>`;
+      const where = p.local ? "local / intranet" : name === "custom" ? "your server" : "cloud";
+      lab.innerHTML = `<input type="radio" name="provider" value="${esc(name)}"> ${esc(p.label)}<small>${where}</small>`;
       lab.querySelector("input").checked = name === currentProv;
       lab.querySelector("input").addEventListener("change", () => { stash(); showProvider(name); });
       return lab;
@@ -1374,6 +1420,7 @@
       const msg = errText(err);
       $("settings-msg").textContent = msg; // in the footer, seen from every tab
       if (/^voice|voice input/i.test(msg)) showTab(dlg.querySelector('.tab[data-tab="s-voice"]'));
+      else if (/^custom llm/i.test(msg)) showTab(dlg.querySelector('.tab[data-tab="s-chat"]'));
     } finally { b.disabled = false; }
   });
 
@@ -1482,7 +1529,7 @@
       : !mailOk ? "The mailbox is not connected." : "Suggest these fields from your recent emails";
   }
   $("pf-autofill").addEventListener("click", async () => {
-    if (llmInfo && !llmInfo.local && !confirm(`To fill in these fields, parts of about 40 recent emails (senders, recipients, subjects and the start of each body) are sent to ${llmInfo.label}. Continue?`)) return;
+    if (llmInfo && !llmInfo.local && !confirm(`To fill in these fields, parts of about 40 recent emails (senders, recipients, subjects and the start of each body) are sent to ${llmWhere()}. Continue?`)) return;
     autofillBusy = true; autofillState();
     const msg = $("pf-autofill-msg");
     msg.classList.remove("warn-text");

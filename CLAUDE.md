@@ -41,6 +41,12 @@ Machine- or person-specific notes, if any, live in `CLAUDE.local.md` (gitignored
 4. **Mail content goes only to the LLM provider chosen in Settings.** API keys stay in Rust:
    `Settings::public()` masks them; stored DPAPI-encrypted in SQLite. Settings files include keys only when
    the user ticks *Include API keys* (plain text; the UI warns).
+   - **Custom LLM** (`settings::CUSTOM` = `"custom"`, added 24-Dec-2026 at the maintainer's request): an
+     organisation's own OpenAI-compatible server (sovereign-AI platform, vLLM, gateway). **No default URL or
+     model** (rule 7): the user enters both; `check_ready` refuses a save (and an import) that chooses it
+     without them, while `preview` allows it so the form can list models. The key is optional (no
+     `Authorization` header without one). `local: false`; Settings shows its own warning naming the host,
+     the header a **server** badge.
    - **Voice input** (`voice.rs`) is the one other destination: the recording goes to the engine chosen in
      *Settings → Voice input*, whatever the chat provider — **an Ollama server** (`voice.engine = "ollama"`,
      added 21-Dec-2026 at the maintainer's request: `voice.ollama_url`, empty = the Ollama provider's
@@ -128,8 +134,9 @@ src/profile.rs          Profile/Style/Learning, greeting rules, norm(), translit
 src/context.rs          UserContext: profile store, whoami cache, draft(), tag(), resolve_recipients(), prompt_section()
 src/learn.rs            parse_sent() (reply ↔ quoted original), learn(), index_senders(), similar()
 src/followup.rs         Follow-up scan and list
-src/llm.rs, agent.rs    Backends (Ollama native, Anthropic Messages, OpenAI-compatible; JSON mode) + tool loop; insights()
-src/settings.rs         Provider list + defaults, validation, DPAPI, export; per-provider temperature + `temperature_rule`;
+src/llm.rs, agent.rs    Backends (Ollama native, Anthropic Messages, OpenAI-compatible incl. Custom LLM; JSON mode) + tool loop;
+                        insights(); `openai_base` (full …/chat/completions URL → API base)
+src/settings.rs         Provider list + defaults, validation (`check_ready` on save), DPAPI, export; per-provider temperature + `temperature_rule`;
                         `VoiceCfg`; store.rs = SQLite schema
 src/voice.rs            Voice input: WAV checks (length, silence), instruction, clean() (one line, «أم 3» → m3, no
                         "[silence]"), transcribe(): Ollama via Backend::transcribe_wav (/v1/audio/transcriptions,
@@ -184,6 +191,13 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
   model change and greys the field out. A top-level `temperature` (settings saved or exported by ≤0.4) is
   applied to every provider on load/import; a provider's own value in the same patch wins.
 - **OpenAI:** tool messages carry no `name`; `/models` is filtered to chat models.
+- **Custom LLM:** OpenAI wire format; tool messages carry no `name` (strict OpenAI schema); temperature sent
+  (`Range(2.0)`). The URL is stored as typed; `Backend::new` derives the API base with `openai_base` for every
+  OpenAI-compatible provider. Errors: an empty URL fails in `Backend::new`, an empty model in `complete_with`;
+  a 400 that refuses tools (vLLM without `--enable-auto-tool-choice`, see `tools_refused`) and a 404 get hints.
+  `health()`: when `/models` is 404/405 it POSTs `{}` to `/chat/completions` (400/422 = the endpoint exists →
+  `no_model_list: true`, the user types the model; 404 = "Nothing answers at …"). To check a real server,
+  save it in the app and run `outlook-selftest --llm-tools` (no mail sent).
 - **Gemini:** tool-call `extra_content` (thought signatures) must be echoed back (`extra`); empty tool
   schemas are dropped. **Kimi:** `reasoning_content` is passed back within the turn.
 - **Ollama:** small models mangle long ids → short ids (`m1`…); `num_ctx` set explicitly; bodies are
@@ -218,8 +232,12 @@ cargo run -- --demo                      # sample mailbox
 cargo run --bin outlook-selftest [-- --bodies | --followups | --llm]   # read-only, counts only
 cargo run --bin outlook-selftest -- --ews  # the same read-only checks on the Exchange account saved in the app
 cargo run --bin outlook-selftest -- --voice clip.wav ["name; name"]  # transcribe a test WAV with the saved voice settings
+cargo run --bin outlook-selftest -- --llm-tools  # saved chat provider: model list, a tool call, the tool result (made-up question)
 cargo build --release                    # release exe; CI builds and publishes it on a v* tag
 ```
+
+CI (`ci.yml`) runs on every push and pull request; a push to a branch other than `main` also uploads the debug
+`inbox-chat.exe` + `outlook-selftest.exe` as the `InboxChat-debug` artifact (14 days), for PCs that can't build.
 
 UI screenshots: launch with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` and
 Playwright `connect_over_cdp`, always with `--demo`. The page's CSP blocks Playwright's `wait_for_function`

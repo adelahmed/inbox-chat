@@ -350,7 +350,7 @@ pub fn health_for(cfg: &crate::settings::Config) -> Value {
         Ok(b) => b.health(),
         Err(e) => json!({"ok": false, "error": e.0, "provider": cfg.provider, "model": cfg.active().model,
                          "label": crate::settings::provider_info(&cfg.provider).map(|p| p.label).unwrap_or(""),
-                         "local": cfg.provider == "ollama"}),
+                         "local": cfg.provider == "ollama", "host": crate::llm::host_of(&cfg.active().url)}),
     }
 }
 
@@ -418,7 +418,7 @@ mod tests {
         body: Value,
     }
 
-    /// Minimal fake LLM server: answers GETs with a model list and POSTs from a script.
+    /// Minimal fake LLM server: answers GETs with a model list (404 when it is null) and POSTs from a script.
     struct FakeLlm {
         url: String,
         script: Arc<Mutex<VecDeque<(u16, Value)>>>,
@@ -441,7 +441,9 @@ mod tests {
                     let auth = header("Authorization").or_else(|| header("x-api-key").map(|k| format!("Bearer {k}")));
                     let extra = [header("anthropic-version"), header("anthropic-beta")];
                     let (code, resp) = if *req.method() == tiny_http::Method::Get {
-                        if req.url().ends_with("/models") && auth.as_deref() != Some("Bearer test-key-123456") {
+                        if models.is_null() {
+                            (404, json!({"detail": "Not Found"}))
+                        } else if req.url().ends_with("/models") && auth.as_deref() != Some("Bearer test-key-123456") {
                             (401, json!({"error": "bad key"}))
                         } else {
                             (200, models.clone())
@@ -658,6 +660,76 @@ mod tests {
         openai.push(200, openai_msg(json!({"role": "assistant", "content": "ok"})));
         agent.run_turn(&[], "hi", None, None).unwrap();
         assert_eq!(openai.take_seen()[0].body["temperature"], 0.2, "older models keep the temperature setting");
+    }
+
+    #[test]
+    fn custom_llm_server() {
+        // An organisation's OpenAI-compatible server, entered as its full chat endpoint (as such platforms give it).
+        let server = FakeLlm::start(json!({"object": "list", "data": [{"id": "llama-4-70b", "object": "model", "owned_by": "example"}]}));
+        let store = Arc::new(Store::in_memory());
+        let fake = Arc::new(FakeMail::seeded());
+        let settings = Arc::new(Settings::load(store.clone()));
+        let key = "test-key-123456";
+        settings.update(&json!({"provider": "custom", "providers": {"custom": {
+            "url": format!("{}/v1/chat/completions", server.url), "api_key": key, "use_proxy": false, "model": "llama-4-70b"}}})).unwrap();
+        let agent = ChatAgent::new(MailTools::new(fake.clone(), store.clone()), settings.clone());
+        let h = agent.health();
+        assert_eq!((h["ok"].as_bool(), h["model_installed"].as_bool()), (Some(true), Some(true)), "{h}");
+        assert_eq!((h["label"].as_str(), h["local"].as_bool()), (Some("Custom LLM"), Some(false)));
+        assert_eq!(h["host"], server.url.trim_start_matches("http://"), "the UI says where mail goes");
+        assert_eq!(h["models"], json!(["llama-4-70b"]), "listed from /v1/models with the key");
+
+        // A turn with a tool call: OpenAI wire format at the API base, Bearer key, the provider's temperature.
+        server.push(200, openai_msg(json!({"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function",
+            "function": {"name": "list_emails", "arguments": "{\"unread_only\": true}"}}]})));
+        server.push(200, openai_msg(json!({"role": "assistant", "content": "Two unread: [m1], [m2]."})));
+        let r = agent.run_turn(&[], "What's unread?", None, None).unwrap();
+        assert_eq!((r.reply.as_str(), r.provider.as_str(), r.steps[0].tool.as_str()), ("Two unread: [m1], [m2].", "custom", "list_emails"));
+        let seen = server.take_seen();
+        assert_eq!(seen[0].path, "/v1/chat/completions", "the endpoint as entered, not …/chat/completions/chat/completions");
+        assert_eq!(seen[0].auth.as_deref(), Some("Bearer test-key-123456"));
+        assert_eq!((seen[0].body["model"].as_str(), seen[0].body["temperature"].as_f64()), (Some("llama-4-70b"), Some(0.2)));
+        assert!(seen[0].body["tools"].as_array().is_some_and(|t| !t.is_empty()));
+        let tool_msgs: Vec<&Value> = seen[1].body["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").collect();
+        assert!(tool_msgs.len() == 1 && tool_msgs[0]["tool_call_id"] == "call_1" && tool_msgs[0].get("name").is_none(),
+                "OpenAI's tool message schema");
+
+        // A server without tool calling (vLLM's refusal): a message that says what to do.
+        server.push(400, json!({"object": "error", "message": "\"auto\" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"}));
+        let e = agent.run_turn(&[], "What's unread?", None, None).unwrap_err();
+        assert!(e.0.contains("HTTP 400") && e.0.contains("doesn't accept tool calls") && e.0.contains("administrators"), "{}", e.0);
+        server.push(404, json!({"object": "error", "message": "The model `llama-4-70b` does not exist."}));
+        let e = agent.run_turn(&[], "hi", None, None).unwrap_err();
+        assert!(e.0.contains("check the server address and the model name"), "{}", e.0);
+        server.take_seen();
+
+        // A server that needs no key: no Authorization header at all.
+        settings.update(&json!({"providers": {"custom": {"clear_api_key": true}}})).unwrap();
+        server.push(200, openai_msg(json!({"role": "assistant", "content": "ok"})));
+        agent.run_turn(&[], "hi", None, None).unwrap();
+        assert_eq!(server.take_seen()[0].auth, None);
+
+        // Not set up yet: clear messages instead of a request.
+        let no_url = settings.preview(&json!({"providers": {"custom": {"url": ""}}})).unwrap();
+        let h = health_for(&no_url);
+        assert!(h["ok"] == false && h["error"].as_str().unwrap().contains("No server address set for Custom LLM"), "{h}");
+        let no_model = settings.preview(&json!({"providers": {"custom": {"model": ""}}})).unwrap();
+        let e = Backend::new(&no_model).unwrap().complete("system", &[json!({"role": "user", "content": "hi"})], &[]).unwrap_err();
+        assert!(e.0.contains("No model chosen for Custom LLM"), "{}", e.0);
+        assert!(server.take_seen().is_empty(), "nothing sent");
+
+        // A server without a model list (404): an empty request shows whether the chat endpoint is there.
+        let gateway = FakeLlm::start(Value::Null);
+        let cfg = |url: String| settings.preview(&json!({"providers": {"custom": {"url": url, "model": "any-model"}}})).unwrap();
+        gateway.push(400, json!({"error": "messages is required"}));
+        let h = health_for(&cfg(format!("{}/chat/completions", gateway.url)));
+        assert_eq!((h["ok"].as_bool(), h["no_model_list"].as_bool(), h["model_installed"].as_bool()), (Some(true), Some(true), Some(true)), "{h}");
+        assert_eq!(h["models"], json!([]));
+        let seen = gateway.take_seen();
+        assert_eq!((seen[0].path.as_str(), &seen[0].body), ("/chat/completions", &json!({})), "nothing for the model to answer");
+        gateway.push(404, json!({"detail": "Not Found"}));
+        let h = health_for(&cfg(format!("{}/wrong/v1", gateway.url)));
+        assert!(h["ok"] == false && h["error"].as_str().unwrap().contains("Nothing answers at"), "{h}");
     }
 
     #[test]

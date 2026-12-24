@@ -22,8 +22,12 @@ pub struct ProviderInfo {
     pub temp_max: f64,
 }
 
+/// The provider for an organisation's own OpenAI-compatible server (a sovereign-AI platform, vLLM, an API
+/// gateway). It has no default address or model: the user enters them.
+pub const CUSTOM: &str = "custom";
+
 /// In the order the Settings panel shows them.
-pub const PROVIDERS: [ProviderInfo; 5] = [
+pub const PROVIDERS: [ProviderInfo; 6] = [
     ProviderInfo { name: "ollama", label: "Ollama", local: true, url: "http://localhost:11434",
                    model: "qwen3:8b", use_proxy: false, key_env: &[], temp_max: 2.0 },
     ProviderInfo { name: "openai", label: "OpenAI ChatGPT", local: false, url: "https://api.openai.com/v1",
@@ -35,6 +39,9 @@ pub const PROVIDERS: [ProviderInfo; 5] = [
                    use_proxy: true, key_env: &["GEMINI_API_KEY", "GOOGLE_API_KEY"], temp_max: 2.0 },
     ProviderInfo { name: "kimi", label: "Moonshot Kimi", local: false, url: "https://api.moonshot.ai/v1",
                    model: "kimi-k3", use_proxy: true, key_env: &["MOONSHOT_API_KEY", "KIMI_API_KEY"], temp_max: 1.0 },
+    // `local: false`: mail leaves this PC for a server the app knows nothing about, so Settings says where it goes.
+    ProviderInfo { name: CUSTOM, label: "Custom LLM", local: false, url: "", model: "",
+                   use_proxy: true, key_env: &["CUSTOM_LLM_API_KEY"], temp_max: 2.0 },
 ];
 
 pub fn provider_info(name: &str) -> Option<&'static ProviderInfo> {
@@ -209,6 +216,9 @@ fn defaults_from(env: impl Fn(&str) -> Option<String>) -> Config {
     if let Some(u) = env("OLLAMA_URL") { o.url = u; }
     if let Some(m) = env("OLLAMA_MODEL") { o.model = m; }
     o.use_proxy = env("OLLAMA_USE_PROXY").as_deref() == Some("1");
+    let c = providers.get_mut(CUSTOM).unwrap();
+    if let Some(u) = env("CUSTOM_LLM_URL") { c.url = u.trim().trim_end_matches('/').into(); }
+    if let Some(m) = env("CUSTOM_LLM_MODEL") { c.model = m.trim().into(); }
     let provider = env("INBOX_CHAT_PROVIDER").filter(|p| provider_info(p).is_some()).unwrap_or_else(|| "ollama".into());
     Config {
         provider,
@@ -297,7 +307,9 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
             let cur = cfg.providers.get_mut(name).expect("all providers present");
             if let Some(u) = p.get("url") {
                 let u = u.as_str().unwrap_or_default().trim();
-                cur.url = clean_url(if u.is_empty() { info.url } else { u }, name)?;
+                let u = if u.is_empty() { info.url } else { u };
+                // Only the custom provider has no default address: empty until the user enters one.
+                cur.url = if u.is_empty() { String::new() } else { clean_url(u, info.label)? };
             }
             if let Some(t) = p.get("temperature") {
                 let t = t.as_f64().ok_or_else(|| format!("{name}: temperature must be a number"))?;
@@ -319,6 +331,22 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
             } else if let Some(k) = p.get("api_key").and_then(Value::as_str).map(str::trim).filter(|k| !k.is_empty()) {
                 cur.api_key = k.into();
             }
+        }
+    }
+    Ok(())
+}
+
+/// What saving needs beyond `apply_patch`: the custom provider, when it is the one chosen, needs its server's
+/// address and a model. (The Settings form loads the model list from the address it is given, so a preview
+/// may still lack the model.)
+pub fn check_ready(cfg: &Config) -> Result<(), String> {
+    if cfg.provider == CUSTOM {
+        let c = &cfg.providers[CUSTOM];
+        if c.url.is_empty() {
+            return Err("Custom LLM: enter your server's address, for example https://ai.example.com/v1/chat/completions.".into());
+        }
+        if c.model.trim().is_empty() {
+            return Err("Custom LLM: choose a model (⟳ Refresh lists the server's models) or type its name.".into());
         }
     }
     Ok(())
@@ -384,6 +412,7 @@ impl Settings {
         let mut guard = self.lock();
         let mut cfg = guard.clone();
         apply_patch(&mut cfg, patch)?;
+        check_ready(&cfg)?;
         let plain = serde_json::to_string(&cfg).map_err(|e| e.to_string())?; // api_key is #[serde(skip)]
         for (name, p) in &cfg.providers {
             if p.api_key == guard.providers[name].api_key && self.store.secret_get(name).ok().flatten().is_some() {
@@ -563,7 +592,7 @@ mod tests {
         assert_eq!(cfg.providers.len(), PROVIDERS.len());
         assert!(s.never_saved());
         let public = s.public();
-        assert_eq!(public["order"], json!(["ollama", "openai", "anthropic", "gemini", "kimi"]));
+        assert_eq!(public["order"], json!(["ollama", "openai", "anthropic", "gemini", "kimi", "custom"]));
         assert_eq!(public["providers"]["anthropic"]["needs_key"], true);
         assert_eq!(public["providers"]["ollama"]["needs_key"], false);
 
@@ -690,6 +719,66 @@ mod tests {
         let reloaded = Settings::load_over(store, defaults_from(|_| None));
         assert!(reloaded.load_error.is_none(), "{:?}", reloaded.load_error);
         assert!(reloaded.get().providers.values().all(|p| p.temperature == 0.6), "the old value goes to every provider");
+    }
+
+    #[test]
+    fn custom_provider() {
+        let (store, s) = fresh();
+        let defaults = s.get();
+        let c = &defaults.providers[CUSTOM];
+        assert_eq!((c.url.as_str(), c.model.as_str()), ("", ""), "no organisation's server or model by default");
+        assert!(c.use_proxy, "like the other remote providers");
+        let public = s.public();
+        assert_eq!(public["providers"][CUSTOM]["label"], "Custom LLM");
+        assert_eq!((public["providers"][CUSTOM]["local"].as_bool(), public["providers"][CUSTOM]["needs_key"].as_bool()),
+                   (Some(false), Some(true)), "mail leaves the PC; the key field is shown");
+
+        // Saving with Custom LLM chosen needs the server's address and a model; a preview (the form's model
+        // list) doesn't, and other providers' saves don't care that it is empty.
+        let err = s.update(&json!({"provider": CUSTOM})).unwrap_err();
+        assert!(err.starts_with("Custom LLM:") && err.contains("address"), "{err}");
+        assert!(s.preview(&json!({"provider": CUSTOM, "providers": {CUSTOM: {"url": "https://ai.example.com/v1"}}})).is_ok());
+        let err = s.update(&json!({"provider": CUSTOM, "providers": {CUSTOM: {"url": "https://ai.example.com/v1"}}})).unwrap_err();
+        assert!(err.contains("choose a model"), "{err}");
+        assert_eq!(s.get().provider, "ollama", "refused saves change nothing");
+        s.update(&json!({"user_name": "Sam", "providers": {CUSTOM: {"url": ""}}})).unwrap();
+        assert!(s.update(&json!({"providers": {CUSTOM: {"url": "ai.example.com"}}})).unwrap_err().starts_with("Custom LLM: URL must"));
+
+        // The full chat endpoint is kept as typed (the backend finds the API base); the key is optional.
+        s.update(&json!({"provider": CUSTOM, "providers": {CUSTOM: {"url": " https://ai.example.com/v1/chat/completions/ ",
+                                                                    "model": " llama-4-70b ", "temperature": 2.5}}})).unwrap();
+        let cfg = s.get();
+        let c = &cfg.providers[CUSTOM];
+        assert_eq!((c.url.as_str(), c.model.as_str(), c.temperature), ("https://ai.example.com/v1/chat/completions", "llama-4-70b", 2.0));
+        assert!(c.api_key.is_empty() && check_ready(&cfg).is_ok(), "no key needed to save");
+        assert_eq!(cfg.temperature(), Some(2.0), "sent: the app can't know the server's rule");
+        s.update(&json!({"providers": {CUSTOM: {"api_key": "sovereign-key-9876"}}})).unwrap();
+        assert_eq!(s.public()["providers"][CUSTOM]["api_key_hint"], "…9876");
+        assert!(store.secret_get(CUSTOM).unwrap().is_some(), "encrypted like the others");
+
+        // Settings files carry it, and a fresh installation gets the same settings back.
+        let file = s.export(true);
+        assert_eq!(file["providers"][CUSTOM]["url"], "https://ai.example.com/v1/chat/completions");
+        assert!(!s.export(false).to_string().contains("sovereign-key"), "keys only when asked for");
+        let (_, other) = fresh();
+        other.update(&file).unwrap();
+        assert_eq!(other.get(), s.get());
+        let reloaded = Settings::load_over(store, defaults_from(|_| None));
+        assert_eq!(reloaded.get(), s.get(), "survives a restart");
+
+        // Administrators can preset it.
+        let env = |n: &str| match n {
+            "CUSTOM_LLM_URL" => Some("http://gpu-server:8000/v1/".to_string()),
+            "CUSTOM_LLM_MODEL" => Some("qwen3-32b".to_string()),
+            "CUSTOM_LLM_API_KEY" => Some("k".to_string()),
+            "INBOX_CHAT_PROVIDER" => Some(CUSTOM.to_string()),
+            _ => None,
+        };
+        let preset = defaults_from(env);
+        let c = &preset.providers[CUSTOM];
+        assert_eq!((preset.provider.as_str(), c.url.as_str(), c.model.as_str(), c.api_key.as_str()),
+                   (CUSTOM, "http://gpu-server:8000/v1", "qwen3-32b", "k"));
+        assert!(check_ready(&preset).is_ok());
     }
 
     #[test]

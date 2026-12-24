@@ -4,6 +4,8 @@
 //! `--ews` runs the same checks on the Exchange mailbox set up in the app's Mailbox window (sign in there first).
 //! `--voice file.wav ["name; name"]` instead checks voice input: it transcribes that test recording with the voice and
 //! Gemini settings saved by the app, and prints the transcript (of the file, not of any mail).
+//! `--llm-tools` instead checks that the chat provider saved in the app can use tools, with a made-up question
+//! (no mail is read or sent).
 
 #[cfg(windows)]
 fn main() {
@@ -19,6 +21,10 @@ fn main() {
 
     if argv.iter().any(|a| a == "--ews") {
         std::process::exit(ews_check());
+    }
+
+    if argv.iter().any(|a| a == "--llm-tools") {
+        std::process::exit(llm_tools_check());
     }
 
     let o = OutlookMail::start();
@@ -381,6 +387,84 @@ fn voice_check(path: &str, hints: &[String]) -> i32 {
         Ok(t) => { println!("transcript ({:.1}s): {}", t0.elapsed().as_secs_f64(), t.text); 0 }
         Err(e) => { eprintln!("FAILED after {:.1}s: {e}", t0.elapsed().as_secs_f64()); 1 }
     }
+}
+
+/// `--llm-tools`: can the chat provider saved in the app (key decrypted for the same Windows user) use tools the way
+/// the assistant does? A made-up question with one made-up tool, then the tool's result sent back: this checks the
+/// model list, the tool call, and that the server takes the assistant's tool call and the tool's answer in the
+/// history (some OpenAI-compatible servers accept only system, user and assistant messages). No mail is read or
+/// sent; it prints the provider, the model and the model's answers to the made-up question. Returns the exit code.
+#[cfg(windows)]
+fn llm_tools_check() -> i32 {
+    use inbox_chat::{llm::Backend, settings::Settings, store::Store};
+    use serde_json::{json, Value};
+    use std::sync::Arc;
+    let Ok(store) = Store::open(&Store::default_path()) else { eprintln!("Could not open the app's data file."); return 2 };
+    let cfg = Settings::load(Arc::new(store)).get();
+    let p = cfg.active();
+    println!("provider {} · server {} · model {} · API key {}", cfg.provider, inbox_chat::llm::openai_base(&p.url),
+             if p.model.is_empty() { "(none chosen)" } else { &p.model }, if p.api_key.is_empty() { "none" } else { "saved" });
+    let backend = match Backend::new(&cfg) {
+        Ok(b) => b,
+        Err(e) => { eprintln!("FAIL {e}"); return 1; }
+    };
+    let mut failures = 0;
+    let h = backend.health();
+    if h["ok"] == true {
+        let n = h["models"].as_array().map_or(0, Vec::len);
+        let list = if h["no_model_list"] == true { "the server has no model list".to_string() } else { format!("{n} models listed") };
+        println!("PASS connection: {list}, chosen model listed: {}", h["model_installed"]);
+    } else {
+        failures += 1;
+        println!("FAIL connection: {}", h["error"].as_str().unwrap_or(""));
+    }
+
+    let snippet = |s: &str| -> String { s.chars().take(300).collect::<String>().replace('\n', " ") };
+    let tool = json!({"type": "function", "function": {"name": "get_weather", "description": "The current weather in a city.",
+        "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "City name"}}, "required": ["city"]}}});
+    let system = "You are a test assistant. Always use the tools to answer; never guess.";
+    let question = json!({"role": "user", "content": "What is the weather in Paris right now?"});
+    let t0 = std::time::Instant::now();
+    let first = match backend.complete(system, &[question.clone()], &[tool.clone()]) {
+        Ok(c) => c,
+        Err(e) => { println!("FAIL request with tools ({:.1}s): {e}", t0.elapsed().as_secs_f64()); return 1; }
+    };
+    let Some(call) = first.tool_calls.iter().find(|c| c.name == "get_weather") else {
+        println!("FAIL tool call ({:.1}s): the model answered in text instead of calling the tool. If the text below looks like \
+                  a tool call, the server doesn't turn the model's output into tool calls (for vLLM: --enable-auto-tool-choice \
+                  with the model's --tool-call-parser).\n     answer: {}", t0.elapsed().as_secs_f64(), snippet(&first.content));
+        return 1;
+    };
+    // Some servers send the arguments as a JSON string; the assistant stores them as an object.
+    let args = match &call.arguments {
+        Value::String(s) => serde_json::from_str::<Value>(s).ok().filter(Value::is_object).unwrap_or(json!({})),
+        v if v.is_object() => v.clone(),
+        _ => json!({}),
+    };
+    println!("PASS tool call ({:.1}s): get_weather {args}", t0.elapsed().as_secs_f64());
+
+    let id = call.id.clone().unwrap_or_else(|| "call_1".into());
+    let history = [
+        question,
+        json!({"role": "assistant", "content": first.content, "tool_calls": [{"id": id, "name": "get_weather", "arguments": args}]}),
+        json!({"role": "tool", "content": r#"{"city": "Paris", "temperature_c": 17, "sky": "light rain"}"#,
+               "tool_call_id": id, "tool_name": "get_weather"}),
+    ];
+    let t1 = std::time::Instant::now();
+    match backend.complete(system, &history, &[tool]) {
+        Ok(c) if c.content.contains("17") => println!("PASS tool result used ({:.1}s): {}", t1.elapsed().as_secs_f64(), snippet(&c.content)),
+        Ok(c) => {
+            failures += 1;
+            println!("FAIL tool result ({:.1}s): the answer doesn't use it ({} tool calls): {}", t1.elapsed().as_secs_f64(),
+                     c.tool_calls.len(), snippet(&c.content));
+        }
+        Err(e) => {
+            failures += 1;
+            println!("FAIL tool result ({:.1}s): {e}", t1.elapsed().as_secs_f64());
+        }
+    }
+    println!("\n{}", if failures == 0 { "The chat provider can use tools." } else { "Some checks failed." });
+    if failures == 0 { 0 } else { 1 }
 }
 
 #[cfg(not(windows))]

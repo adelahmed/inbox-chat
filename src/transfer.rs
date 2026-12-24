@@ -6,7 +6,7 @@
 use crate::account::Account;
 use crate::context::UserContext;
 use crate::profile::Profile;
-use crate::settings::{provider_info, Settings, VOICE_ENGINES};
+use crate::settings::{check_ready, provider_info, Settings, VOICE_ENGINES};
 use serde_json::{json, Value};
 
 pub const FORMAT: &str = "inbox-chat-settings";
@@ -79,7 +79,7 @@ pub fn import(settings: &Settings, ctx: &UserContext, data: &Value) -> Result<Va
                 }
             }
             o.remove("config_file");
-            settings.preview(&v).map_err(|e| format!("LLM settings: {e}"))?;
+            settings.preview(&v).and_then(|cfg| check_ready(&cfg)).map_err(|e| format!("LLM settings: {e}"))?;
             Some(v)
         }
         None => None,
@@ -219,11 +219,21 @@ mod tests {
             json!({"format": FORMAT, "llm": {"provider": "gemini"}, "profile": {"style": {"greeting_single": "Hello"}}}),
             json!({"format": FORMAT, "llm": {"providers": {"ollama": {"url": "ftp://x"}}}, "profile": {"language": "English"}}),
             json!({"format": FORMAT, "profile": {"my_names": "not a list"}}),
+            // Custom LLM chosen without its server's address.
+            json!({"format": FORMAT, "llm": {"provider": "custom", "providers": {"custom": {"model": "llama-4-70b"}}},
+                   "profile": {"language": "English"}}),
         ];
         for b in &bad {
             assert!(import(&settings, &ctx, b).is_err(), "{b}");
         }
         assert_eq!((settings.get(), ctx.profile()), before, "a rejected file changes nothing");
         assert!(import(&settings, &ctx, &bad[2]).unwrap_err().contains("newer version"));
+        assert!(import(&settings, &ctx, bad.last().unwrap()).unwrap_err().contains("Custom LLM: enter your server's address"));
+
+        // A team's file for its own server (no key in it: each person enters theirs).
+        import(&settings, &ctx, &json!({"format": FORMAT, "llm": {"provider": "custom", "providers": {"custom": {
+            "url": "https://ai.example.com/v1/chat/completions", "model": "llama-4-70b", "use_proxy": false}}}})).unwrap();
+        let cfg = settings.get();
+        assert_eq!((cfg.provider.as_str(), cfg.providers["custom"].model.as_str(), cfg.providers["custom"].use_proxy), ("custom", "llama-4-70b", false));
     }
 }

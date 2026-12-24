@@ -211,6 +211,7 @@ legend { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-sp
 .row { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; align-items: center; margin-bottom: 10px; }
 .row > label { font-size: 13.5px; }
 .row .help { grid-column: 2; font-size: 12px; color: var(--muted); margin-top: -4px; }
+.row .help:empty { display: none; }
 .ctl { display: flex; gap: 6px; min-width: 0; }
 .ctl input[type=text], .ctl input[type=password], .ctl input[type=number], .ctl select {
   flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 6px 9px; border: 1px solid #d1d5db; border-radius: 8px; outline: none; background: #fff; }

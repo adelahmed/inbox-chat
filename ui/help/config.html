@@ -26,7 +26,7 @@
     <li><a href="#mailbox">Your mailbox: Outlook or Exchange</a></li>
     <li><a href="#llm">Choosing the AI model</a></li>
     <li><a href="#ollama">Setting up Ollama</a></li>
-    <li><a href="#cloud">Using a cloud provider</a></li>
+    <li><a href="#cloud">Using a cloud provider or your organisation's AI server</a></li>
     <li><a href="#connection">Model list, proxy and options</a></li>
     <li><a href="#voice">Voice input</a></li>
     <li><a href="#profile">Profile: about you</a></li>
@@ -88,11 +88,13 @@
   <tr><td><b>Anthropic Claude</b></td><td>cloud</td><td><code>https://api.anthropic.com/v1</code></td><td><code>claude-opus-5-5</code></td></tr>
   <tr><td><b>Google Gemini</b></td><td>cloud</td><td class="wrap"><code>https://generativelanguage.googleapis.com/v1beta/openai</code></td><td><code>gemini-2.5-flash</code></td></tr>
   <tr><td><b>Moonshot Kimi</b></td><td>cloud</td><td><code>https://api.moonshot.ai/v1</code></td><td><code>kimi-k3</code></td></tr>
+  <tr><td><b>Custom LLM</b></td><td>your organisation's server</td><td class="wrap">the one you enter (<a href="#custom">below</a>)</td><td>chosen from the server's list</td></tr>
 </table>
 <div class="callout warn"><span class="t">Cloud means your mail leaves your network.</span>
   With a cloud provider, the emails the assistant reads to answer you, and each email you open while automatic suggestions are on,
   are sent to that company. Settings shows a warning and the top bar a <b>cloud</b> badge. Check your organisation's rules before using
-  a cloud provider with work mail. Ollama keeps everything on your own computers.</div>
+  a cloud provider with work mail. Ollama keeps everything on your own computers. With <b>Custom LLM</b>, the same emails go to the
+  server you enter: Settings names it, and the top bar shows a <b>server</b> badge.</div>
 <p>Click <span class="ui">Save</span> when done. The <b>LLM</b> light in the top bar turns green when the model answers.</p>
 
 <h2 id="ollama">3. Setting up Ollama</h2>
@@ -105,7 +107,7 @@
   <li><b>Pick the model</b> from the list and save.</li>
 </ol>
 
-<h2 id="cloud">4. Using a cloud provider</h2>
+<h2 id="cloud">4. Using a cloud provider or your organisation's AI server</h2>
 <ol class="steps">
   <li><b>Create an API key</b> in the provider's developer console (OpenAI, Anthropic, Google AI Studio or Moonshot). Paid usage may apply.</li>
   <li><b>In Settings</b>, choose the provider and paste the key into <span class="ui">API key</span>.</li>
@@ -113,6 +115,25 @@
 </ol>
 <div class="callout ok"><span class="t">Your key is protected.</span> It is stored encrypted with Windows for your user account, is never shown
   again in the window (only its last characters), and is sent only to that provider. <span class="ui">Remove</span> deletes it.</div>
+<h3 id="custom">Your organisation's own AI server (Custom LLM)</h3>
+<p>Many organisations run their own AI platform, on their premises or in a national cloud, and give staff an <b>inference address</b>
+  and an <b>API key</b>. <span class="ui">Custom LLM</span> connects to any server that speaks the OpenAI chat API
+  (<code>/chat/completions</code>), for example vLLM, an enterprise AI gateway or a sovereign-AI platform.</p>
+<ol class="steps">
+  <li><b>Get the details</b> from the team that runs the server: its address, an API key if it needs one, and which models can use tools.</li>
+  <li><b>In Settings</b>, choose <span class="ui">Custom LLM</span>. In <span class="ui">Server URL</span>, paste the address the way you
+    received it: the full chat endpoint, such as <code>https://ai.example.com/v1/chat/completions</code>, or its base,
+    <code>https://ai.example.com/v1</code>. Both work.</li>
+  <li><b>Paste the API key</b>. Leave it empty if the server needs none: the app then sends no key.</li>
+  <li><b>Pick the model</b>. The list comes from the server and shows the models your key may use. If the server has no list, type the
+    model name.</li>
+  <li><b>Proxy</b>: tick <span class="ui">Use proxy</span> for a server on the internet reached through the corporate proxy; untick it for a
+    server on your own network. Then save.</li>
+</ol>
+<div class="callout tip"><span class="t">The model must be able to use tools.</span> The assistant searches and reads your mail through
+  tools, so the server must have tool calling turned on for the model (for vLLM: <code>--enable-auto-tool-choice</code> with the model's
+  <code>--tool-call-parser</code>). If it doesn't, the chat stops with “the server doesn't accept tool calls”; the ✨ summary panel still
+  works, because it needs no tools.</div>
 
 <h2 id="connection">5. Model list, proxy and options</h2>
 <table>
@@ -122,13 +143,13 @@
     read your mail. If the list cannot be loaded you can type a model name.</td></tr>
   <tr><td><b>Proxy</b></td><td class="wrap">On company networks the internet is often reached through a proxy. Tick <span class="ui">Use proxy</span>
     to use the Windows proxy settings, or type an address such as <code>http://proxy:8080</code> (needed when Windows uses an automatic
-    configuration script). Cloud providers use the proxy by default; Ollama on your own network does not.</td></tr>
+    configuration script). Cloud providers and Custom LLM use the proxy by default; Ollama on your own network does not.</td></tr>
   <tr><td><b>Context window</b><br><span class="muted">Ollama only</span></td><td class="wrap">How much text the model can consider at once
     (default 16384). Larger values let it read longer threads but need more memory and time.</td></tr>
   <tr><td><b>Reasoning</b><br><span class="muted">Ollama only</span></td><td class="wrap">For models that “think” before answering:
     <i>Off</i> is faster, <i>On</i> can be more careful, <i>Model default</i> leaves it to the model.</td></tr>
   <tr><td><b>Temperature</b></td><td class="wrap">Each provider keeps its own (default 0.2). Lower is more factual and consistent; 0.2 suits
-    email work. The range follows the service: 0 to 2 for Ollama, OpenAI and Gemini, 0 to 1 for Kimi. The field is greyed out, with the
+    email work. The range follows the service: 0 to 2 for Ollama, OpenAI, Gemini and Custom LLM, 0 to 1 for Kimi. The field is greyed out, with the
     reason under it, when the service or model sets the temperature itself: Claude; Moonshot Kimi (its current models accept only 1);
     OpenAI's GPT-5 and o-series; Gemini 3 and later. The app then sends none.</td></tr>
 </table>
@@ -270,10 +291,11 @@
   <tr><th>Option</th><th>Effect</th></tr>
   <tr><td><code>--demo</code> or <code>INBOX_CHAT_DEMO=1</code></td><td class="wrap">Sample mailbox; neither Outlook nor Exchange is touched and nothing is saved.</td></tr>
   <tr><td><code>INBOX_CHAT_DB</code></td><td class="wrap">Full path of the data file to use instead of the standard one (see <a href="data.html#move">Data &amp; privacy</a>).</td></tr>
-  <tr><td><code>INBOX_CHAT_PROVIDER</code></td><td class="wrap"><code>ollama</code>, <code>openai</code>, <code>anthropic</code>, <code>gemini</code> or <code>kimi</code>.</td></tr>
+  <tr><td><code>INBOX_CHAT_PROVIDER</code></td><td class="wrap"><code>ollama</code>, <code>openai</code>, <code>anthropic</code>, <code>gemini</code>, <code>kimi</code> or <code>custom</code>.</td></tr>
   <tr><td><code>OLLAMA_URL</code>, <code>OLLAMA_MODEL</code></td><td class="wrap">Ollama server address and model.</td></tr>
   <tr><td><code>OLLAMA_NUM_CTX</code>, <code>OLLAMA_THINK</code>, <code>OLLAMA_USE_PROXY</code></td><td class="wrap">Context window, reasoning (true/false), use the proxy (true/false).</td></tr>
-  <tr><td><code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>,<br><code>GEMINI_API_KEY</code>, <code>MOONSHOT_API_KEY</code></td><td class="wrap">API keys, if you prefer not to save them in the app.</td></tr>
+  <tr><td><code>CUSTOM_LLM_URL</code>, <code>CUSTOM_LLM_MODEL</code></td><td class="wrap">Custom LLM server address and model, so administrators can preset them.</td></tr>
+  <tr><td><code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>,<br><code>GEMINI_API_KEY</code>, <code>MOONSHOT_API_KEY</code>,<br><code>CUSTOM_LLM_API_KEY</code></td><td class="wrap">API keys, if you prefer not to save them in the app.</td></tr>
   <tr><td><code>INBOX_CHAT_USER</code></td><td class="wrap">Your name, as in Settings.</td></tr>
   <tr><td><code>INBOX_CHAT_CA_BUNDLE</code></td><td class="wrap">A PEM file with your company's root certificate, for networks that inspect secure connections.</td></tr>
 </table>

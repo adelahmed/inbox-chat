@@ -194,6 +194,11 @@
             are sent to <span class="cloud-name"></span> outside your network. Check your data-classification policy before using it with work mail.</p>
           <p dir="rtl">خدمة سحابية: ستُرسَل الرسائل التي يقرؤها المساعد إلى <span class="cloud-name"></span> خارج شبكتك. راجع سياسة تصنيف البيانات قبل استخدامها مع بريد العمل.</p>
         </div>
+        <div class="warn" id="custom-warn" hidden>
+          <p><strong>Your organisation's AI server.</strong> The emails the assistant reads to answer you (senders, subjects, bodies)
+            are sent to <span id="custom-host-en"></span>. Use a server your organisation has approved for work mail.</p>
+          <p dir="rtl">خادم الذكاء الاصطناعي في مؤسستك: يرسل التطبيق الرسائل التي يقرؤها المساعد (المرسِل والموضوع والنص) إلى <span id="custom-host-ar"></span>. استخدم خادماً اعتمدته مؤسستك لبريد العمل.</p>
+        </div>
 
         <fieldset>
           <legend>Connection</legend>
@@ -201,6 +206,7 @@
             <label for="f-url">Server URL</label>
             <div class="ctl"><input type="text" id="f-url" dir="ltr" spellcheck="false">
               <button class="ghost" type="button" id="url-default" title="Restore the default URL">Default</button></div>
+            <div class="help" id="url-help"></div>
           </div>
           <div class="row" id="row-key">
             <label for="f-key">API key</label>
