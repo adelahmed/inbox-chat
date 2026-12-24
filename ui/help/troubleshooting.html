@@ -85,6 +85,12 @@
   that runs the server to turn it on for that model (for vLLM: <code>--enable-auto-tool-choice</code> and the model's
   <code>--tool-call-parser</code>), or pick another model. The ✨ summary panel keeps working meanwhile, because it needs no tools.
   If the model replies with text that looks like code instead of reading your mail, the cause is the same.</p>
+<h3 id="custom-limit">Custom LLM: “Tokens used in the prompt is higher than what configured”, “maximum context length”</h3>
+<p>The server accepts only so many tokens in one request. The app normally deals with this itself: it reads the limit from the server's
+  answer, sends a shorter request and saves the limit in <span class="ui">Settings → Chat model → Prompt limit</span>. If the message still
+  appears, lower <span class="ui">Prompt limit</span> (for example to 6000 for a server that says 8000). A message that the request is
+  “too long … shortened as far as it goes” means the limit is too small even for the assistant's instructions and tools: ask the server's
+  team for a higher one.</p>
 <h3>Custom LLM: “this server doesn't list its models”</h3>
 <p>Some servers have no model list. Type the model name the server's team gave you in <span class="ui">Model</span> and save. If you
   entered an address without <code>/v1</code>, try adding it: the list is often there.</p>

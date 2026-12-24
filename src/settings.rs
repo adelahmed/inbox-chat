@@ -101,8 +101,17 @@ pub struct ProviderCfg {
     /// This provider's own temperature (sent only when its model takes one: `temperature_rule`).
     #[serde(default = "default_temperature")]
     pub temperature: f64,
+    /// The most tokens the server accepts in one prompt (0 = not known). Prompts are fitted to it
+    /// (`budget`); a custom server's refusal of a longer prompt fills it in (`remember_prompt_limit`).
+    #[serde(default)]
+    pub prompt_limit: u32,
     #[serde(skip)]
     pub api_key: String,
+}
+
+/// A prompt limit from the form, a file or a server: 0 (not known), else at least 256 tokens.
+fn prompt_limit_value(n: f64) -> u32 {
+    if n.is_nan() || n < 1.0 { 0 } else { (n as i64).clamp(256, 10_000_000) as u32 }
 }
 
 /// Voice input in the chat panel. The recording is turned into text by Google Gemini (with the Gemini
@@ -209,6 +218,7 @@ fn defaults_from(env: impl Fn(&str) -> Option<String>) -> Config {
             use_proxy: p.use_proxy,
             proxy_url: String::new(),
             temperature: DEFAULT_TEMPERATURE,
+            prompt_limit: 0,
             api_key: p.key_env.iter().find_map(|n| env(n)).unwrap_or_default(),
         });
     }
@@ -219,6 +229,7 @@ fn defaults_from(env: impl Fn(&str) -> Option<String>) -> Config {
     let c = providers.get_mut(CUSTOM).unwrap();
     if let Some(u) = env("CUSTOM_LLM_URL") { c.url = u.trim().trim_end_matches('/').into(); }
     if let Some(m) = env("CUSTOM_LLM_MODEL") { c.model = m.trim().into(); }
+    if let Some(n) = env("CUSTOM_LLM_PROMPT_LIMIT").and_then(|v| v.trim().parse::<f64>().ok()) { c.prompt_limit = prompt_limit_value(n); }
     let provider = env("INBOX_CHAT_PROVIDER").filter(|p| provider_info(p).is_some()).unwrap_or_else(|| "ollama".into());
     Config {
         provider,
@@ -324,6 +335,12 @@ pub fn apply_patch(cfg: &mut Config, patch: &Value) -> Result<(), String> {
             }
             if let Some(x) = p.get("proxy_url") {
                 cur.proxy_url = x.as_str().unwrap_or_default().trim().into();
+            }
+            if let Some(n) = p.get("prompt_limit") {
+                let n = if n.is_null() { 0.0 } else {
+                    n.as_f64().ok_or_else(|| format!("{}: the prompt limit must be a number of tokens", info.label))?
+                };
+                cur.prompt_limit = prompt_limit_value(n);
             }
             // An empty api_key means "keep the current one"; clearing is explicit.
             if p.get("clear_api_key").and_then(Value::as_bool).unwrap_or(false) {
@@ -457,6 +474,28 @@ impl Settings {
         Ok(self.public())
     }
 
+    /// Save a prompt limit a server stated when it refused a prompt as too long (`Backend::stated_limit`), so
+    /// later prompts fit from the start and Settings shows it. Only while `provider` still points at the
+    /// server (`url`, as entered) that said it, and not before settings were first saved (the first-run
+    /// welcome would no longer show). Returns whether it was saved.
+    pub fn remember_prompt_limit(&self, provider: &str, url: &str, tokens: u32) -> Result<bool, String> {
+        if self.never_saved() {
+            return Ok(false);
+        }
+        let tokens = prompt_limit_value(tokens as f64);
+        let mut guard = self.lock();
+        match guard.providers.get(provider) {
+            Some(p) if p.url == url && p.prompt_limit != tokens => {}
+            _ => return Ok(false),
+        }
+        let mut cfg = guard.clone();
+        cfg.providers.get_mut(provider).expect("checked above").prompt_limit = tokens;
+        let plain = serde_json::to_string(&cfg).map_err(|e| e.to_string())?;
+        self.store.kv_set(KV_KEY, &plain).map_err(|e| format!("Could not save settings: {e}"))?;
+        *guard = cfg;
+        Ok(true)
+    }
+
     /// True until settings have been saved once on this PC (first start of a new installation).
     pub fn never_saved(&self) -> bool {
         self.store.kv_get(KV_KEY).ok().flatten().is_none()
@@ -469,6 +508,9 @@ impl Settings {
             let p = &cfg.providers[info.name];
             let mut v = json!({"url": p.url, "model": p.model, "use_proxy": p.use_proxy, "proxy_url": p.proxy_url,
                                "temperature": p.temperature});
+            if p.prompt_limit > 0 {
+                v["prompt_limit"] = json!(p.prompt_limit);
+            }
             if include_keys && !p.api_key.is_empty() {
                 v["api_key"] = json!(p.api_key);
             }
@@ -492,7 +534,7 @@ impl Settings {
                 "needs_key": !info.key_env.is_empty(),
                 "url": p.url, "model": p.model, "use_proxy": p.use_proxy, "proxy_url": p.proxy_url,
                 "temperature": p.temperature, "temperature_rule": temperature_rule_json(name, &p.model),
-                "has_api_key": !key.is_empty(), "api_key_hint": hint,
+                "prompt_limit": p.prompt_limit, "has_api_key": !key.is_empty(), "api_key_hint": hint,
                 "label": info.label, "local": info.local, "default_url": info.url, "default_model": info.model,
             }));
         }
@@ -805,6 +847,42 @@ mod tests {
         assert_eq!((preset.provider.as_str(), c.url.as_str(), c.model.as_str(), c.api_key.as_str()),
                    (CUSTOM, "http://gpu-server:8000/v1", "qwen3-32b", "k"));
         assert!(check_ready(&preset).is_ok());
+    }
+
+    #[test]
+    fn prompt_limit_from_the_form_files_and_servers() {
+        let (store, s) = fresh();
+        assert!(s.get().providers.values().all(|p| p.prompt_limit == 0), "not known until entered or learned");
+        let url = "https://ai.example.com/v1/chat/completions";
+        assert_eq!(s.remember_prompt_limit(CUSTOM, "", 8000), Ok(false), "never saved: the first-run welcome must still show");
+        assert!(s.never_saved());
+        s.update(&json!({"provider": CUSTOM, "providers": {CUSTOM: {"url": url, "model": "m", "prompt_limit": 16000.6}}})).unwrap();
+        assert_eq!(s.get().providers[CUSTOM].prompt_limit, 16000);
+        assert_eq!(s.public()["providers"][CUSTOM]["prompt_limit"], 16000);
+        for (given, kept) in [(json!(0), 0), (json!(null), 0), (json!(-5), 0), (json!(100), 256), (json!(8000), 8000)] {
+            s.update(&json!({"providers": {CUSTOM: {"prompt_limit": given}}})).unwrap();
+            assert_eq!(s.get().providers[CUSTOM].prompt_limit, kept);
+        }
+        let err = s.update(&json!({"providers": {CUSTOM: {"prompt_limit": "many"}}})).unwrap_err();
+        assert!(err.contains("prompt limit must be a number"), "{err}");
+
+        // A limit the server stated: saved for the server that said it, once.
+        s.update(&json!({"providers": {CUSTOM: {"prompt_limit": 0}}})).unwrap();
+        assert_eq!(s.remember_prompt_limit(CUSTOM, "https://other.example.com/v1", 8000), Ok(false), "another server");
+        assert_eq!(s.remember_prompt_limit(CUSTOM, url, 8000), Ok(true));
+        assert_eq!(s.remember_prompt_limit(CUSTOM, url, 8000), Ok(false), "already saved");
+        let reloaded = Settings::load_over(store, defaults_from(|_| None));
+        assert_eq!(reloaded.get().providers[CUSTOM].prompt_limit, 8000, "survives a restart");
+
+        // Settings files carry it when there is one; administrators can preset it.
+        let file = s.export(false);
+        assert_eq!(file["providers"][CUSTOM]["prompt_limit"], 8000);
+        assert!(file["providers"]["ollama"].get("prompt_limit").is_none());
+        let (_, other) = fresh();
+        other.update(&file).unwrap();
+        assert_eq!(other.get().providers[CUSTOM].prompt_limit, 8000);
+        let preset = defaults_from(|n| (n == "CUSTOM_LLM_PROMPT_LIMIT").then(|| " 8000 ".to_string()));
+        assert_eq!(preset.providers[CUSTOM].prompt_limit, 8000);
     }
 
     #[test]

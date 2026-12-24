@@ -11,6 +11,26 @@ use std::sync::{Arc, Mutex, RwLock};
 
 const KV_PROFILE: &str = "profile";
 
+/// How much of the profile goes into a prompt. `LEVELS[0]` is all of it; the others are for a server with a
+/// small prompt limit (the agent takes the most detailed one that fits): the department background goes
+/// first, then past replies, and the user's own writing instructions last. Sizes are in characters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detail {
+    pub background: usize,
+    pub instructions: usize,
+    pub examples: usize,
+    pub example_chars: usize,
+}
+
+impl Detail {
+    pub const LEVELS: [Detail; 4] = [
+        Detail { background: 3500, instructions: crate::profile::INSTRUCTIONS_MAX, examples: 3, example_chars: 500 },
+        Detail { background: 1500, instructions: 2000, examples: 2, example_chars: 300 },
+        Detail { background: 600, instructions: 1000, examples: 1, example_chars: 200 },
+        Detail { background: 0, instructions: 400, examples: 0, example_chars: 0 },
+    ];
+}
+
 pub struct UserContext {
     pub store: Arc<Store>,
     pub mail: Arc<dyn MailStore>,
@@ -192,14 +212,19 @@ impl UserContext {
     /// The part of the system prompt about the user. `about` = (from, subject, text) of the email in
     /// focus, used to pick the most similar past replies.
     pub fn prompt_section(&self, about: Option<(&str, &str, &str)>) -> String {
+        self.prompt_section_with(about, &Detail::LEVELS[0])
+    }
+
+    /// `prompt_section` with only as much of the profile as `detail` allows.
+    pub fn prompt_section_with(&self, about: Option<(&str, &str, &str)>, detail: &Detail) -> String {
         let p = self.profile();
         let name = self.detected().map(|(n, _)| n).filter(|n| !n.is_empty()).unwrap_or_else(|| "the mailbox owner".into());
         let mut s = format!("\n\nAbout the user:\n- {name}{}{}.",
             if p.job_title.is_empty() { String::new() } else { format!(", {}", p.job_title) },
             if p.dept_name.is_empty() { String::new() } else { format!(", {}", p.dept_name) });
-        if !p.background.trim().is_empty() {
+        if detail.background > 0 && !p.background.trim().is_empty() {
             s.push_str(&format!("\n\nDepartment background (use it to understand requests; don't recite it):\n{}",
-                                truncate_chars(p.background.trim(), 3500)));
+                                truncate_chars(p.background.trim(), detail.background)));
         }
         s.push_str("\n\nPriorities: emails tagged to_you, mentions_you, department or request are addressed to the user or \
                     the department. When asked what needs attention, lead with those.");
@@ -224,19 +249,19 @@ impl UserContext {
             lang => format!("\n\nWrite drafts in {lang} unless the user asks for another language."),
         });
         let rules = p.style.instructions.trim();
-        if !rules.is_empty() {
+        if detail.instructions > 0 && !rules.is_empty() {
             s.push_str(&format!(
                 "\n\nThe user's own writing instructions — follow them in every draft, reply and suggested reply you \
                  write for the user (they take precedence over the general guidance above):\n{}",
-                truncate_chars(rules, crate::profile::INSTRUCTIONS_MAX)));
+                truncate_chars(rules, detail.instructions.min(crate::profile::INSTRUCTIONS_MAX))));
         }
-        if p.learning.enabled && self.example_count() > 0 {
+        if detail.examples > 0 && p.learning.enabled && self.example_count() > 0 {
             let (from, subject, text) = about.unwrap_or(("", "", ""));
-            let ex = self.examples_for(from, subject, text, 3);
+            let ex = self.examples_for(from, subject, text, detail.examples);
             let all = self.store.examples(300).unwrap_or_default();
             s.push_str(&format!(
                 "\n\nThe user's replies are usually about {} words. Past replies by the user (imitate tone, length and \
-                 phrasing, never copy facts):\n{}", median_words(&all), format_examples(&ex)));
+                 phrasing, never copy facts):\n{}", median_words(&all), format_examples(&ex, detail.example_chars)));
         }
         s
     }

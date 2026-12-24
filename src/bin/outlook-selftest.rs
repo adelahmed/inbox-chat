@@ -402,8 +402,9 @@ fn llm_tools_check() -> i32 {
     let Ok(store) = Store::open(&Store::default_path()) else { eprintln!("Could not open the app's data file."); return 2 };
     let cfg = Settings::load(Arc::new(store)).get();
     let p = cfg.active();
-    println!("provider {} · server {} · model {} · API key {}", cfg.provider, inbox_chat::llm::openai_base(&p.url),
-             if p.model.is_empty() { "(none chosen)" } else { &p.model }, if p.api_key.is_empty() { "none" } else { "saved" });
+    println!("provider {} · server {} · model {} · API key {} · prompt limit {}", cfg.provider, inbox_chat::llm::openai_base(&p.url),
+             if p.model.is_empty() { "(none chosen)" } else { &p.model }, if p.api_key.is_empty() { "none" } else { "saved" },
+             if p.prompt_limit > 0 { format!("{} tokens", p.prompt_limit) } else { "not known".into() });
     let backend = match Backend::new(&cfg) {
         Ok(b) => b,
         Err(e) => { eprintln!("FAIL {e}"); return 1; }
@@ -462,6 +463,9 @@ fn llm_tools_check() -> i32 {
             failures += 1;
             println!("FAIL tool result ({:.1}s): {e}", t1.elapsed().as_secs_f64());
         }
+    }
+    if let Some(limit) = backend.stated_limit() {
+        println!("The server stated a prompt limit of {limit} tokens (the app saves it the next time it meets it).");
     }
     println!("\n{}", if failures == 0 { "The chat provider can use tools." } else { "Some checks failed." });
     if failures == 0 { 0 } else { 1 }

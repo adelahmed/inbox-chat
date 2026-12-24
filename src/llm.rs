@@ -10,8 +10,11 @@
 //! `raw` keeps a provider's own reply blocks (Claude's thinking blocks) to send back unchanged within the
 //! same turn; earlier turns are rebuilt from the neutral fields.
 
+use crate::budget::{self, Refusal};
 use crate::settings::{provider_info, temperature_rule, Config, TempRule, CUSTOM};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone)]
@@ -56,6 +59,26 @@ pub struct Backend {
     api_key: String,
     cfg: Config,
     client: reqwest::blocking::Client,
+    fit: Mutex<Fit>,
+}
+
+/// A server's prompt limit, and how its token count compares with `budget::tokens`.
+#[derive(Debug, Clone, Copy)]
+struct Fit {
+    /// The limit prompts are fitted to: from Settings, or learned from the server.
+    limit: Option<usize>,
+    /// A limit the server stated while refusing a prompt, during this backend's life.
+    stated: Option<usize>,
+    /// The server's count divided by the estimate.
+    scale: f64,
+}
+
+/// What servers said about their prompt limits in this session, by API base and model: the limit they stated
+/// (used while Settings has none) and their count divided by the estimate.
+static LEARNED: LazyLock<Mutex<HashMap<String, (Option<usize>, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn learned() -> std::sync::MutexGuard<'static, HashMap<String, (Option<usize>, f64)>> {
+    LEARNED.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub(crate) fn host_of(url: &str) -> &str {
@@ -331,6 +354,8 @@ impl Backend {
                 b = b.add_root_certificate(cert);
             }
         }
+        let (stated, scale) = learned().get(&format!("{url} {}", p.model)).copied().unwrap_or((None, 1.0));
+        let limit = if p.prompt_limit > 0 { Some(p.prompt_limit as usize) } else { stated };
         Ok(Backend {
             provider: cfg.provider.clone(),
             label: info.label,
@@ -340,7 +365,62 @@ impl Backend {
             api_key: p.api_key.clone(),
             cfg: cfg.clone(),
             client: b.build().map_err(|e| LlmError(format!("HTTP client: {e}")))?,
+            fit: Mutex::new(Fit { limit, stated: None, scale }),
         })
+    }
+
+    fn fit(&self) -> Fit {
+        *self.fit.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How many estimated tokens (`budget::tokens`) a request may have, when the server has a prompt limit.
+    pub fn prompt_budget(&self) -> Option<usize> {
+        let f = self.fit();
+        f.limit.map(|l| (budget::usable(l) as f64 / f.scale) as usize)
+    }
+
+    /// A prompt limit the server stated while refusing a prompt as too long, when Settings doesn't have it
+    /// yet: for the caller to save (`Settings::remember_prompt_limit`).
+    pub fn stated_limit(&self) -> Option<u32> {
+        let saved = self.cfg.active().prompt_limit;
+        self.fit().stated.map(|l| l.min(u32::MAX as usize) as u32).filter(|&l| l != saved)
+    }
+
+    /// The server's address as entered in Settings.
+    pub fn entered_url(&self) -> &str {
+        &self.cfg.active().url
+    }
+
+    /// Learn from a refusal of a prompt as too long: the limit it states becomes the one prompts are fitted
+    /// to, and the prompt's size by the server's count (against `estimate`) corrects the estimates. A refusal
+    /// without that count, of a prompt already fitted, means the estimate was low: it is raised by 30%.
+    fn learn(&self, r: Refusal, estimate: usize, fitted: bool) {
+        let mut f = self.fit.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = r.limit {
+            f.limit = Some(l);
+            f.stated = Some(l);
+        }
+        match r.used {
+            Some(used) => f.scale = (used as f64 / estimate.max(1) as f64).clamp(0.5, 4.0),
+            None if fitted => f.scale = (f.scale * 1.3).min(4.0),
+            None => {}
+        }
+        if f.limit.is_none() {
+            f.limit = Some((estimate as f64 * f.scale * 0.75) as usize); // no numbers at all: well below what was refused
+        }
+        let mut map = learned();
+        let entry = map.entry(format!("{} {}", self.url, self.model)).or_insert((None, 1.0));
+        if f.stated.is_some() {
+            entry.0 = f.stated;
+        }
+        entry.1 = f.scale;
+    }
+
+    fn too_long(&self, need: usize) -> LlmError {
+        let f = self.fit();
+        LlmError(format!("This request is too long for {}: shortened as far as it goes it still needs about {} tokens, and the \
+            server takes {} in a prompt. If the server allows more, raise the Prompt limit in Settings → Chat model; otherwise \
+            ask its administrators for a higher limit.", self.label, (need as f64 * f.scale).round() as usize, f.limit.unwrap_or(0)))
     }
 
     fn is_ollama(&self) -> bool {
@@ -571,44 +651,81 @@ impl Backend {
     }
 
     /// `json_mode`: ask Ollama for strict JSON output (other providers are parsed leniently).
+    ///
+    /// With a prompt limit the messages are fitted to it first (`budget::fit_history`; the caller sizes the
+    /// system prompt). A custom server that still refuses the prompt as too long usually says its limit and
+    /// the prompt's size: both are learned, and the request is fitted again and resent (twice at most).
     pub fn complete_with(&self, system: &str, history: &[Value], tools: &[Value], json_mode: bool) -> Result<Completion, LlmError> {
         if self.model.trim().is_empty() {
             return Err(LlmError(format!("No model chosen for {}. Open Settings → Chat model, press ⟳ Refresh and pick one.", self.label)));
         }
+        let mut retries = 0;
+        loop {
+            let room = self.prompt_budget();
+            let fitted = match room {
+                Some(r) => Some(budget::fit_history(system, history, tools, r).map_err(|need| self.too_long(need))?),
+                None => None,
+            };
+            let sent = fitted.as_deref().unwrap_or(history);
+            match self.complete_once(system, sent, tools, json_mode) {
+                Ok(c) => return Ok(c),
+                Err((e, Some(_))) if retries == 2 => {
+                    return Err(LlmError(format!("{e} Inbox Chat shortened the prompt and tried again, without success: set a \
+                        lower Prompt limit in Settings → Chat model.")));
+                }
+                Err((_, Some(r))) => {
+                    self.learn(r, budget::request_tokens(system, sent, tools), room.is_some());
+                    retries += 1;
+                }
+                Err((e, None)) => return Err(e),
+            }
+        }
+    }
+
+    /// One request; a refusal of the prompt as too long comes with what it says about the limit.
+    fn complete_once(&self, system: &str, history: &[Value], tools: &[Value], json_mode: bool)
+                     -> Result<Completion, (LlmError, Option<Refusal>)> {
         if self.is_ollama() {
-            let mut messages = vec![json!({"role": "system", "content": system})];
-            messages.extend(Self::ollama_wire(history));
-            let mut payload = json!({
-                "model": self.model, "messages": messages, "stream": false,
-                // Ollama's default context (2-4k) is far too small for email; raise it.
-                "options": {"num_ctx": self.cfg.num_ctx},
-            });
-            if let Some(t) = self.cfg.temperature() {
-                payload["options"]["temperature"] = json!(t);
-            }
-            if !tools.is_empty() {
-                payload["tools"] = json!(tools);
-            }
-            if json_mode {
-                payload["format"] = json!("json");
-            }
-            if self.cfg.think == "true" || self.cfg.think == "false" {
-                payload["think"] = json!(self.cfg.think == "true");
-            }
-            let data = self.send(self.client.post(format!("{}/api/chat", self.url)).json(&payload), 600)?;
-            let msg = &data["message"];
-            let calls = msg["tool_calls"].as_array().map(|cs| cs.iter().map(|c| ToolCall {
-                id: None,
-                name: c["function"]["name"].as_str().unwrap_or("").into(),
-                arguments: c["function"]["arguments"].clone(),
-                extra: None,
-            }).collect()).unwrap_or_default();
-            return Ok(Completion { content: msg["content"].as_str().unwrap_or("").into(), tool_calls: calls, ..Default::default() });
+            return self.ollama_complete(system, history, tools, json_mode).map_err(|e| (e, None));
         }
         if self.is_anthropic() {
-            return self.anthropic_complete(system, history, tools);
+            return self.anthropic_complete(system, history, tools).map_err(|e| (e, None));
         }
+        self.openai_complete(system, history, tools)
+    }
 
+    fn ollama_complete(&self, system: &str, history: &[Value], tools: &[Value], json_mode: bool) -> Result<Completion, LlmError> {
+        let mut messages = vec![json!({"role": "system", "content": system})];
+        messages.extend(Self::ollama_wire(history));
+        let mut payload = json!({
+            "model": self.model, "messages": messages, "stream": false,
+            // Ollama's default context (2-4k) is far too small for email; raise it.
+            "options": {"num_ctx": self.cfg.num_ctx},
+        });
+        if let Some(t) = self.cfg.temperature() {
+            payload["options"]["temperature"] = json!(t);
+        }
+        if !tools.is_empty() {
+            payload["tools"] = json!(tools);
+        }
+        if json_mode {
+            payload["format"] = json!("json");
+        }
+        if self.cfg.think == "true" || self.cfg.think == "false" {
+            payload["think"] = json!(self.cfg.think == "true");
+        }
+        let data = self.send(self.client.post(format!("{}/api/chat", self.url)).json(&payload), 600)?;
+        let msg = &data["message"];
+        let calls = msg["tool_calls"].as_array().map(|cs| cs.iter().map(|c| ToolCall {
+            id: None,
+            name: c["function"]["name"].as_str().unwrap_or("").into(),
+            arguments: c["function"]["arguments"].clone(),
+            extra: None,
+        }).collect()).unwrap_or_default();
+        Ok(Completion { content: msg["content"].as_str().unwrap_or("").into(), tool_calls: calls, ..Default::default() })
+    }
+
+    fn openai_complete(&self, system: &str, history: &[Value], tools: &[Value]) -> Result<Completion, (LlmError, Option<Refusal>)> {
         let mut messages = vec![json!({"role": "system", "content": system})];
         messages.extend(Self::openai_wire(history));
         // Not part of OpenAI's tool message, so a custom server (which follows OpenAI's schema) may refuse it too.
@@ -625,11 +742,18 @@ impl Backend {
         if !tools.is_empty() {
             payload["tools"] = json!(openai_tools(tools)); // an empty list is rejected by some providers
         }
-        let req = self.with_key(self.client.post(format!("{}/chat/completions", self.url)))?.json(&payload);
-        let data = self.send(req, 300)?;
+        let req = self.with_key(self.client.post(format!("{}/chat/completions", self.url))).map_err(|e| (e, None))?.json(&payload);
+        let data = self.send_status(req, 300).map_err(|(code, e)| {
+            // Only a custom server's: its stated limit becomes the one prompts are fitted to.
+            let refusal = match code {
+                Some(400 | 413 | 422) if self.is_custom() => budget::limit_refusal(&e.0),
+                _ => None,
+            };
+            (e, refusal)
+        })?;
         let Some(msg) = data["choices"].get(0).map(|c| &c["message"]) else {
             let s: String = data.to_string().chars().take(300).collect();
-            return Err(LlmError(format!("{} returned no answer: {s}", self.label)));
+            return Err((LlmError(format!("{} returned no answer: {s}", self.label)), None));
         };
         let calls = msg["tool_calls"].as_array().map(|cs| cs.iter().map(|c| {
             let extra: Map<String, Value> = c.as_object().map(|o| o.iter()

@@ -236,6 +236,13 @@
             <div class="ctl"><input type="number" id="f-temp" min="0" max="2" step="0.1"></div>
             <div class="help" id="temp-help"></div>
           </div>
+          <div class="row" id="row-limit" hidden>
+            <label for="f-limit">Prompt limit</label>
+            <div class="ctl"><input type="number" id="f-limit" min="0" step="1000" placeholder="Found automatically"> tokens</div>
+            <div class="help">The most your server accepts in one request. The app shortens what it sends to fit: older messages,
+              long emails, less of your profile. Leave it empty: the first time the server refuses a long request, the app
+              reads the limit from its answer and saves it here.</div>
+          </div>
           <div id="ollama-only">
             <div class="row">
               <label for="f-ctx">Context window</label>

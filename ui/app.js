@@ -1131,6 +1131,8 @@
     // A fixed temperature (shown greyed out) is the service's, not this provider's own setting.
     const t = $("f-temp");
     if (!t.disabled && t.value !== "" && Number.isFinite(Number(t.value))) p.temperature = Number(t.value);
+    // Custom LLM only: the most tokens its server takes in one prompt (empty = not known yet).
+    if (currentProv === "custom") p.prompt_limit = Math.max(0, Math.round(Number($("f-limit").value) || 0));
     return p;
   };
   function stash() {
@@ -1192,6 +1194,8 @@
     $("proxy-help").textContent = custom ? "Tick for a server on the internet reached through the corporate proxy; untick for a server on your own network."
       : meta.local ? "Leave off for a local or intranet Ollama server." : "Usually needed on the corporate network to reach the internet.";
     $("ollama-only").hidden = name !== "ollama";
+    $("row-limit").hidden = !custom;
+    $("f-limit").value = d.prompt_limit ? d.prompt_limit : "";
     $("cloud-warn").hidden = meta.local || custom;
     $("custom-warn").hidden = !custom;
     customHost();
@@ -1396,7 +1400,8 @@
     try { saved = await invoke("get_settings"); } catch (e) { toast("Could not load settings: " + errText(e), true); return; }
     currentProv = saved.provider;
     draft = Object.fromEntries(Object.entries(saved.providers).map(([n, p]) =>
-      [n, { url: p.url, model: p.model, use_proxy: p.use_proxy, proxy_url: p.proxy_url || "", temperature: p.temperature }]));
+      [n, { url: p.url, model: p.model, use_proxy: p.use_proxy, proxy_url: p.proxy_url || "", temperature: p.temperature,
+            prompt_limit: p.prompt_limit || 0 }]));
     render();
     showTab(dlg.querySelector(`.tab[data-tab="${typeof tab === "string" ? tab : "s-chat"}"]`));
     dlg.showModal();

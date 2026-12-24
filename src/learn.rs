@@ -115,12 +115,12 @@ pub fn median_words(examples: &[Example]) -> usize {
     w.get(w.len() / 2).copied().unwrap_or(0)
 }
 
-/// Examples formatted for a prompt.
-pub fn format_examples(examples: &[Example]) -> String {
+/// Examples formatted for a prompt, each text cut to `chars` characters.
+pub fn format_examples(examples: &[Example], chars: usize) -> String {
     examples.iter().enumerate().map(|(i, e)| format!(
         "Example {}:\nIncoming from {} — subject «{}»:\n{}\nThe user's reply:\n{}",
         i + 1, if e.incoming_from.is_empty() { "?" } else { &e.incoming_from }, e.subject,
-        truncate_chars(&e.incoming_text, 500), truncate_chars(&e.reply_text, 500),
+        truncate_chars(&e.incoming_text, chars), truncate_chars(&e.reply_text, chars),
     )).collect::<Vec<_>>().join("\n\n")
 }
 
@@ -239,6 +239,6 @@ mod tests {
         assert_eq!(top.len(), 3);
         assert!(top.iter().all(|e| e.incoming_from == "Khalid Mansour"), "same sender first");
         assert!(median_words(&ex) > 0);
-        assert!(format_examples(&top[..1]).contains("The user's reply:"));
+        assert!(format_examples(&top[..1], 500).contains("The user's reply:"));
     }
 }

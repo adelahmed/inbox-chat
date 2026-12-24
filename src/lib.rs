@@ -5,6 +5,7 @@
 pub mod account;
 pub mod agent;
 pub mod autofill;
+pub mod budget;
 pub mod ews;
 pub mod context;
 pub mod followup;
@@ -389,7 +390,7 @@ async fn save_profile(state: tauri::State<'_, Shared>, profile: Value) -> Result
 #[tauri::command]
 async fn profile_autofill(state: tauri::State<'_, Shared>) -> Result<Value, String> {
     let st = state.inner().clone();
-    blocking(move || autofill::suggest(&st.agent.settings.get(), st.mail.as_ref(), &st.agent.tools.ctx)).await?
+    blocking(move || autofill::suggest(&st.agent.settings, st.mail.as_ref(), &st.agent.tools.ctx)).await?
 }
 
 // ------------------------------------------------------------------------------------------ mailbox source

@@ -153,8 +153,15 @@ most sovereign-AI platforms.
   `--enable-auto-tool-choice` with the model's `--tool-call-parser`; a server that refuses tools gets a
   message saying so. `outlook-selftest --llm-tools` checks a saved setup with a made-up question (no
   mail is sent).
+- **Prompt limit:** gateways often cap a request at a few thousand tokens. The app fits every request to
+  the limit: older turns go first, then long emails and tool results are shortened (JSON stays JSON), and
+  the system prompt carries less of the profile and the open email. You don't need to enter the number:
+  when the server refuses a prompt as too long (gateway, vLLM, OpenAI-style and TGI messages are
+  understood), the app reads the limit and the server's own token count, sends a shorter request at once
+  and saves the limit in *Settings → Chat model → Prompt limit*.
 - There is no default address or model. Administrators can preset them with `CUSTOM_LLM_URL`,
-  `CUSTOM_LLM_MODEL` and `CUSTOM_LLM_API_KEY`, or hand out a [settings file](#settings-files).
+  `CUSTOM_LLM_MODEL`, `CUSTOM_LLM_PROMPT_LIMIT` and `CUSTOM_LLM_API_KEY`, or hand out a
+  [settings file](#settings-files).
 
 ## Voice input
 
@@ -243,7 +250,7 @@ previous one.
 
 Environment variables can preset defaults (saved settings take precedence): `INBOX_CHAT_PROVIDER`,
 `OLLAMA_URL`, `OLLAMA_MODEL`, `OLLAMA_NUM_CTX`, `OLLAMA_THINK`, `OLLAMA_USE_PROXY`, `CUSTOM_LLM_URL`,
-`CUSTOM_LLM_MODEL`, the API key variables above, `INBOX_CHAT_USER`, `INBOX_CHAT_CA_BUNDLE` (a PEM root CA for TLS-inspecting proxies)
+`CUSTOM_LLM_MODEL`, `CUSTOM_LLM_PROMPT_LIMIT`, the API key variables above, `INBOX_CHAT_USER`, `INBOX_CHAT_CA_BUNDLE` (a PEM root CA for TLS-inspecting proxies)
 and `INBOX_CHAT_DEMO=1` (same as `--demo`).
 
 ## Build from source
@@ -298,7 +305,8 @@ to the newest one.
   corporate network, tick *Use proxy* (a PAC-only proxy needs its address typed in). For TLS errors
   behind an inspecting proxy, set `INBOX_CHAT_CA_BUNDLE`. For Custom LLM, *Nothing answers at …* means
   the address is wrong and *HTTP 401* the key; *"the server doesn't accept tool calls"* means tool calling
-  is off on the server (see [Custom LLM](#custom-llm-your-organisations-own-ai-server)).
+  is off on the server (see [Custom LLM](#custom-llm-your-organisations-own-ai-server)). If a "too many
+  tokens" refusal still shows after the app's own retry, lower *Prompt limit* in Settings.
 - **The microphone doesn't work:** Settings → Voice input → *Check the microphone…* checks Windows' privacy switches
   (and IT policy), lets you pick the microphone to use and tests the sound level without recording.
   Windows Settings → Privacy & security → Microphone: turn on *Microphone access* and *Let desktop apps

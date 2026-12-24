@@ -138,6 +138,7 @@ src/learn.rs            parse_sent() (reply ↔ quoted original), learn(), index
 src/followup.rs         Follow-up scan and list
 src/llm.rs, agent.rs    Backends (Ollama native, Anthropic Messages, OpenAI-compatible incl. Custom LLM; JSON mode) + tool loop;
                         insights(); `openai_base` (full …/chat/completions URL → API base)
+src/budget.rs           Prompt limits: token estimate, fit_history, shrink_result, limit_refusal (server messages)
 src/settings.rs         Provider list + defaults, validation (`check_ready` on save), DPAPI, export; per-provider temperature + `temperature_rule`;
                         `VoiceCfg`; store.rs = SQLite schema
 src/voice.rs            Voice input: WAV checks (length, silence), instruction, clean() (one line, «أم 3» → m3, no
@@ -182,6 +183,24 @@ ui/help/                Help pages shown in the Help dialog (iframe; F1): index,
 - **Within a turn, requests only append:** the system prompt (it contains the time) and the compacted
   history prefix are computed once per turn. Claude's thinking blocks are bound to everything before
   them, so they are echoed back unchanged (`raw`) within the turn and dropped from earlier turns.
+  Exception: a provider with a **prompt limit** (below) — each request is fitted to it.
+- **Prompt limit** (`ProviderCfg.prompt_limit`, tokens, 0 = not known; UI and `CUSTOM_LLM_PROMPT_LIMIT` for
+  Custom LLM only; added 24-Dec-2026 after a gateway refused a 9,345-token prompt over its 8,000 limit).
+  `budget.rs` estimates tokens from characters (no tokenizer: Latin ¼, Arabic ½, punctuation ½, digits 0.4
+  per char; tools and per-message overhead counted), fills `usable()` = 85% of the limit, and
+  `fit_history` shortens messages in order: earlier turns' tool results → earlier turns, oldest first and
+  whole (keep the last one) → this turn's tool results (`shrink_result`: JSON stays JSON, long strings cut
+  to a common cap, then list items from the end, plus a `shortened` note) → the last earlier turn → the
+  user message itself. Callers size the system prompt: `ChatAgent::system_within` picks the most detailed
+  `context::Detail::LEVELS` level (background, writing instructions, examples, open email 3000→600 chars)
+  that, with the tools, fills ≤60% of the budget; the ✨ panel ≤40% and `fit_thread` for the email and its
+  thread; autofill reads `room × 2` characters. **Learning:** a custom server's 400/413/422 that
+  `budget::limit_refusal` recognises (gateway "Tokens in prompt: [N]. Maximum tokens: [L]", vLLM, OpenAI,
+  TGI, "context_length_exceeded") → `Backend::learn`: the stated limit becomes the limit, the server's
+  count ÷ our estimate becomes `scale` (0.5–4), and the request is refitted and resent (2 retries). The
+  scale and limit are kept for the session in `llm::LEARNED` (by API base + model); callers save a newly
+  stated limit with `Settings::remember_prompt_limit` (only for the same URL, never before the first save).
+  When the limit changes mid-request, chat and the ✨ panel rebuild the system prompt and send once more.
 - **Anthropic:** native Messages API, `anthropic-version: 2026-10-21` (sampling parameters are rejected:
   no temperature), `max_tokens` 16000, thinking left at the model default. `fallbacks: "default"` (beta
   `server-side-fallback-2026-07-01`) only for models that take it, only on api.anthropic.com. A

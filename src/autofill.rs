@@ -6,7 +6,7 @@ use crate::agent::strip_think;
 use crate::context::UserContext;
 use crate::llm::Backend;
 use crate::mail::{split_recipients, MailStore};
-use crate::settings::Config;
+use crate::settings::{Config, Settings};
 use crate::text::{strip_quoted, truncate_chars};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -108,8 +108,12 @@ pub fn sample(mail: &dyn MailStore, me: Option<&(String, String)>, budget: usize
     (out, used, closings.len().min(5))
 }
 
-/// How many characters of email fit the model: local models get what their context window allows.
-pub fn budget(cfg: &Config) -> usize {
+/// How many characters of email fit the model: a server with a prompt limit what fits in `room` estimated
+/// tokens (2 characters to a token, as for Arabic); local models what their context window allows.
+pub fn budget(cfg: &Config, room: Option<usize>) -> usize {
+    if let Some(room) = room {
+        return (room * 2).clamp(1500, 60_000);
+    }
     if cfg.provider == "ollama" {
         ((cfg.num_ctx as usize).saturating_sub(3000) * 2).clamp(6000, 60_000)
     } else {
@@ -160,15 +164,22 @@ pub fn parse(content: &str, me: Option<&(String, String)>) -> Result<Suggestion,
 }
 
 /// Read the sample, ask the model, and return the suggestions for the form.
-pub fn suggest(cfg: &Config, mail: &dyn MailStore, ctx: &UserContext) -> Result<Value, String> {
-    let backend = Backend::new(cfg).map_err(|e| e.0)?;
+pub fn suggest(settings: &Settings, mail: &dyn MailStore, ctx: &UserContext) -> Result<Value, String> {
+    let cfg = settings.get();
+    let backend = Backend::new(&cfg).map_err(|e| e.0)?;
     let me = ctx.detected();
-    let (emails, used, sent) = sample(mail, me.as_ref(), budget(cfg));
+    let task = task(&ctx.profile().language);
+    let room = backend.prompt_budget().map(|r| r.saturating_sub(crate::budget::tokens(&task) + 30));
+    let (emails, used, sent) = sample(mail, me.as_ref(), budget(&cfg, room));
     if used == 0 {
         return Err("No received emails to learn from: the Inbox is empty or the mailbox is not connected.".into());
     }
-    let c = backend.complete_with(&task(&ctx.profile().language), &[json!({"role": "user", "content": emails})], &[], true)
-        .map_err(|e| e.0)?;
+    let c = backend.complete_with(&task, &[json!({"role": "user", "content": emails})], &[], true);
+    // A limit the server stated while refusing the prompt: saved, so the next prompts fit from the start.
+    if let Some(limit) = backend.stated_limit() {
+        let _ = settings.remember_prompt_limit(&backend.provider, backend.entered_url(), limit);
+    }
+    let c = c.map_err(|e| e.0)?;
     let fields = parse(&c.content, me.as_ref())?;
     Ok(json!({"fields": fields, "emails": used, "signatures": sent, "provider": backend.label, "model": backend.model}))
 }
@@ -190,6 +201,14 @@ mod tests {
         assert!(text.contains("Names that recur in the To/CC lines"), "recurring recipients");
         let (small, few, _) = sample(&fake, None, 1500);
         assert!(few >= 1 && few < used && small.chars().count() < 1500 + BODY_CHARS + 300, "budget respected");
+    }
+
+    #[test]
+    fn budget_follows_a_prompt_limit() {
+        let cfg = crate::settings::Settings::load(Arc::new(Store::in_memory())).get();
+        assert_eq!(budget(&cfg, Some(1000)), 2000, "2 characters to a token");
+        assert_eq!(budget(&cfg, Some(10)), 1500, "room for at least one email");
+        assert_eq!(budget(&cfg, Some(1_000_000)), 60_000);
     }
 
     #[test]
@@ -231,7 +250,7 @@ mod tests {
         let ctx = UserContext::load(store.clone(), fake.clone());
         let settings = crate::settings::Settings::load(store);
         settings.update(&json!({"providers": {"ollama": {"url": url}}})).unwrap();
-        let r = suggest(&settings.get(), fake.as_ref(), &ctx).unwrap();
+        let r = suggest(&settings, fake.as_ref(), &ctx).unwrap();
         assert_eq!(r["fields"]["dept_name"], "Customer Experience");
         assert!(r["emails"].as_u64().unwrap() > 3);
         let req = seen.lock().unwrap().clone();

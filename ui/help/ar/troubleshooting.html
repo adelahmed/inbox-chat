@@ -84,6 +84,11 @@
 <p>عطّل الخادم، أو النموذج الذي يشغّله، استدعاء الأدوات. ويحتاج المساعد الأدوات للبحث في بريدك وقراءته، فاطلب من الفريق الذي يدير الخادم
   تفعيلها لذلك النموذج (في vLLM: <code>--enable-auto-tool-choice</code> و<code>--tool-call-parser</code> المناسب للنموذج)، أو اختر نموذجاً آخر.
   وتستمر لوحة الملخص ✨ في العمل خلال ذلك لأنها لا تحتاج إلى الأدوات. وإذا ردّ النموذج بنص يشبه الشيفرة بدلاً من قراءة بريدك فالسبب نفسه.</p>
+<h3 id="custom-limit"><span class="en">Custom LLM</span>: رسالة «<span class="en">Tokens used in the prompt is higher than what configured</span>» أو «<span class="en">maximum context length</span>»</h3>
+<p>يقبل الخادم عدداً محدداً من الرموز في الطلب الواحد. ويعالج التطبيق ذلك بنفسه عادةً: يقرأ الحد من رد الخادم، ويرسل طلباً أقصر، ويحفظ الحد في
+  <span class="ui">Settings → Chat model → Prompt limit</span>. وإذا استمرت الرسالة فقلّل قيمة <span class="ui">Prompt limit</span> (إلى 6000 مثلاً
+  لخادم يذكر 8000). أما رسالة «<span class="en">too long … shortened as far as it goes</span>» فتعني أن الحد أصغر من أن يتسع حتى لتعليمات
+  المساعد وأدواته، فاطلب من فريق الخادم حداً أعلى.</p>
 <h3><span class="en">Custom LLM</span>: رسالة «<span class="en">this server doesn't list its models</span>»</h3>
 <p>بعض الخوادم لا توفّر قائمة بنماذجها. اكتب في <span class="ui">Model</span> اسم النموذج الذي أعطاك إياه فريق الخادم، ثم احفظ. وإذا أدخلت عنواناً
   لا ينتهي بـ <code>/v1</code> فجرّب إضافته، فالقائمة موجودة فيه غالباً.</p>

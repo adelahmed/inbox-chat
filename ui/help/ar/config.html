@@ -133,6 +133,11 @@
 <div class="callout tip"><span class="t">يجب أن يدعم النموذج الأدوات.</span> يبحث المساعد في بريدك ويقرؤه عبر الأدوات، لذا يجب أن يفعّل الخادم
   استدعاء الأدوات للنموذج (في vLLM: <code>--enable-auto-tool-choice</code> مع <code>--tool-call-parser</code> المناسب للنموذج). وإن لم يفعّله
   توقفت المحادثة برسالة «<span class="en">the server doesn't accept tool calls</span>»، وتستمر لوحة الملخص ✨ في العمل لأنها لا تحتاج إلى الأدوات.</div>
+<div class="callout tip"><span class="t">لا بأس بحدّ لحجم الطلب.</span> تقبل بعض المنصات عدداً محدداً من الرموز (<span class="en">tokens</span>) في
+  الطلب الواحد، مثل 8000. ويلائم التطبيق حينئذ كل طلب مع هذا الحد: يحذف أولاً الرسائل الأقدم في المحادثة، ثم يختصر الرسائل الطويلة ونتائج
+  الأدوات، ويرسل جزءاً أقل من ملفك التعريفي (نبذة الإدارة والردود السابقة). ولا تحتاج إلى معرفة الرقم: عندما يرفض الخادم طلباً طويلاً أول مرة،
+  يقرأ التطبيق الحد من رد الخادم، ويرسل طلباً أقصر فوراً، ويحفظ الحد في <span class="ui">Prompt limit</span>. ويقرأ المساعد جزءاً أكبر من كل
+  مراسلة كلما ارتفع الحد، فاطلب من فريق الخادم حداً أعلى إذا لاحظت أن الإجابات تُغفل تفاصيل.</div>
 
 <h2 id="connection">5. قائمة النماذج والوسيط والخيارات</h2>
 <table>
@@ -143,6 +148,9 @@
   <tr><td><span class="ui">Proxy</span><br>الخادم الوسيط</td><td>في شبكات الشركات يمر الاتصال بالإنترنت غالباً عبر خادم وسيط. فعّل
     <span class="ui">Use proxy</span> لاستخدام إعدادات Windows، أو اكتب عنواناً مثل <code>http://proxy:8080</code>، وهذا ضروري إذا كان Windows
     يستخدم نص إعداد تلقائي للوسيط. يستخدم المزوّدون السحابيون و<span class="ui">Custom LLM</span> الوسيط افتراضياً، بخلاف Ollama داخل شبكتك.</td></tr>
+  <tr><td><span class="ui">Prompt limit</span><br>حدّ الطلب<br><span class="muted">(<span class="en">Custom LLM</span> فقط)</span></td><td>أكبر عدد
+    من الرموز يقبله الخادم في الطلب الواحد، ويختصر التطبيق ما يرسله ليلائمه. اتركه فارغاً ليملأه التطبيق من أول رفض يرسله الخادم لطلب طويل.
+    وامسحه عند الانتقال إلى خادم أو نموذج بحدّ مختلف.</td></tr>
   <tr><td><span class="ui">Context window</span><br>نافذة السياق<br><span class="muted">(Ollama فقط)</span></td><td>مقدار النص الذي يستطيع
     النموذج النظر فيه دفعة واحدة (الافتراضي 16384). تتيح القيم الأكبر قراءة مراسلات أطول، لكنها تحتاج إلى ذاكرة ووقت أكثر.</td></tr>
   <tr><td><span class="ui">Reasoning</span><br>التفكير<br><span class="muted">(Ollama فقط)</span></td><td>للنماذج التي «تفكر» قبل الإجابة:
@@ -296,7 +304,7 @@
   <tr><td><code>OLLAMA_URL</code>، <code>OLLAMA_MODEL</code></td><td>عنوان خادم Ollama والنموذج.</td></tr>
   <tr><td><code>OLLAMA_NUM_CTX</code>، <code>OLLAMA_THINK</code>، <code>OLLAMA_USE_PROXY</code></td><td>نافذة السياق، والتفكير (<code>true</code>/<code>false</code>)،
     واستخدام الوسيط (<code>true</code>/<code>false</code>).</td></tr>
-  <tr><td><code>CUSTOM_LLM_URL</code>، <code>CUSTOM_LLM_MODEL</code></td><td>عنوان خادم <span class="en">Custom LLM</span> ونموذجه، ليضبطهما المسؤولون مسبقاً.</td></tr>
+  <tr><td><code>CUSTOM_LLM_URL</code>، <code>CUSTOM_LLM_MODEL</code>،<br><code>CUSTOM_LLM_PROMPT_LIMIT</code></td><td>عنوان خادم <span class="en">Custom LLM</span> ونموذجه وحدّ الطلب (بالرموز)، ليضبطها المسؤولون مسبقاً.</td></tr>
   <tr><td><code>OPENAI_API_KEY</code>، <code>ANTHROPIC_API_KEY</code>،<br><code>GEMINI_API_KEY</code>، <code>MOONSHOT_API_KEY</code>،<br><code>CUSTOM_LLM_API_KEY</code></td><td>مفاتيح API،
     إن كنت تفضّل عدم حفظها في التطبيق.</td></tr>
   <tr><td><code>INBOX_CHAT_USER</code></td><td>اسمك، كما في الإعدادات.</td></tr>

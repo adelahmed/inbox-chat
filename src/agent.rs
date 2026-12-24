@@ -1,6 +1,8 @@
 //! Tool-calling chat loop. Each turn runs on a copy of the history and returns only the new messages,
 //! so a failed turn leaves the stored conversation untouched (no dangling tool calls).
 
+use crate::budget;
+use crate::context::Detail;
 use crate::llm::{Backend, LlmError};
 use crate::settings::Settings;
 use crate::tools::{describe_call, tool_specs, MailTools};
@@ -54,6 +56,30 @@ fn insights_task(lang: &str) -> String {
 Never invent facts, dates or commitments: where the user must decide something, keep the reply short and put a clear placeholder such as [date].")
 }
 
+/// The ✨ panel's email text and the earlier messages of its thread within `room` estimated tokens: the email
+/// first (60% of the room when there is a thread), then the earlier messages newest first, the last one that
+/// fits cut short. Returned oldest first, as the prompt lists them.
+fn fit_thread(text: String, earlier: Vec<String>, room: usize) -> (String, Vec<String>) {
+    let own = if earlier.is_empty() { room } else { room * 6 / 10 };
+    let text = budget::truncate_tokens(&text, own.max(150));
+    let mut left = room.saturating_sub(budget::tokens(&text));
+    let mut kept = Vec::new();
+    for e in earlier.iter().rev() {
+        let n = budget::tokens(e) + 2;
+        if n <= left {
+            kept.push(e.clone());
+            left -= n;
+        } else {
+            if left > 150 {
+                kept.push(budget::truncate_tokens(e, left - 2));
+            }
+            break;
+        }
+    }
+    kept.reverse();
+    (text, kept)
+}
+
 /// The email open in the reading pane: the default subject of every chat instruction.
 pub struct OpenEmail {
     pub id: String,
@@ -64,8 +90,11 @@ pub struct OpenEmail {
     kind: String,
 }
 
+/// How much of the open email's body goes into the system prompt at each `Detail::LEVELS` level.
+const OPEN_EMAIL_CHARS: [usize; 4] = [3000, 2000, 1200, 600];
+
 impl OpenEmail {
-    fn prompt_block(&self) -> String {
+    fn prompt_block(&self, chars: usize) -> String {
         let id = &self.id;
         format!(
             "\n\nOPEN EMAIL — the default subject of every instruction.\n\
@@ -75,7 +104,7 @@ impl OpenEmail {
              \"reply\", \"forward to X\", \"summarize\", \"what do they want\", \"translate\", \"who is in CC\" all mean this \
              email. Do not search for it — use id \"{id}\" directly. Use read_thread on {id} for earlier messages.\n\
              [{id}] Subject: {subject}\n{header}\nBody (quoted history removed):\n{text}",
-            kind = self.kind, subject = self.subject, header = self.header, text = self.text)
+            kind = self.kind, subject = self.subject, header = self.header, text = crate::text::truncate_chars(&self.text, chars))
     }
 }
 
@@ -174,17 +203,37 @@ impl ChatAgent {
         health_for(&self.settings.get())
     }
 
-    fn system(&self, open: Option<&OpenEmail>) -> String {
+    /// The system prompt at a `Detail::LEVELS` level (0 = everything).
+    fn system(&self, open: Option<&OpenEmail>, level: usize) -> String {
         let today = chrono::Local::now().format("%A %d %B %Y, %H:%M").to_string();
         let name = self.settings.get().user_name;
         let user = if name.is_empty() { String::new() } else { format!(" (the user is {name})") };
         let mut s = SYSTEM_PROMPT.replace("{user}", &user).replace("{today}", &today);
         let about = open.map(|o| (o.from.as_str(), o.subject.as_str(), o.text.as_str()));
-        s.push_str(&self.tools.ctx.prompt_section(about));
+        s.push_str(&self.tools.ctx.prompt_section_with(about, &Detail::LEVELS[level]));
         if let Some(o) = open {
-            s.push_str(&o.prompt_block());
+            s.push_str(&o.prompt_block(OPEN_EMAIL_CHARS[level]));
         }
         s
+    }
+
+    /// The system prompt with as much of the profile and the open email as fits: all of it without a prompt
+    /// limit; with one (`room` estimated tokens), the most detailed version that, with the tools, fills at most
+    /// 60% of it, leaving the rest for the conversation and the tool results.
+    fn system_within(&self, open: Option<&OpenEmail>, room: Option<usize>, tools: &[Value]) -> String {
+        let Some(room) = room else { return self.system(open, 0) };
+        let max = (room * 60 / 100).saturating_sub(budget::request_tokens("", &[], tools));
+        let last = Detail::LEVELS.len() - 1;
+        (0..last).map(|level| self.system(open, level)).find(|s| budget::tokens(s) <= max)
+            .unwrap_or_else(|| self.system(open, last))
+    }
+
+    /// Save a prompt limit the server stated while refusing a prompt (`Backend::stated_limit`), so the next
+    /// prompts fit from the start and Settings shows it.
+    fn remember_limit(&self, backend: &Backend) {
+        if let Some(limit) = backend.stated_limit() {
+            let _ = self.settings.remember_prompt_limit(&backend.provider, backend.entered_url(), limit);
+        }
     }
 
     /// The email open in the reading pane, read once per turn.
@@ -231,19 +280,46 @@ impl ChatAgent {
         let from_me = ctx.me().iter().any(|me| crate::profile::name_matches(&m.from_name, me) || me.eq_ignore_ascii_case(&m.from));
         let backend = Backend::new(&self.settings.get()).map_err(|e| e.0)?;
         let today = chrono::Local::now().format("%A %d %B %Y").to_string();
-        let system = format!("You are the user's private email assistant. Today is {today}.{}\n\n{}",
-                             ctx.prompt_section(Some((&m.from_name, &m.subject, &m.text))), insights_task(&ctx.profile().language));
+        let about = Some((m.from_name.as_str(), m.subject.as_str(), m.text.as_str()));
+        let system_at = |level: usize| format!("You are the user's private email assistant. Today is {today}.{}\n\n{}",
+            ctx.prompt_section_with(about, &Detail::LEVELS[level]), insights_task(&ctx.profile().language));
+        let last = Detail::LEVELS.len() - 1;
         let earlier: Vec<String> = thread.iter().filter(|t| t.entry_id != m.entry_id)
             .map(|t| format!("— {} ({}):\n{}", t.from_name, t.received.clone().unwrap_or_default(), t.body)).collect();
         let done = m.last_action.as_ref().map(|a| format!(" — the user already {a} it{}, so needs_reply is false unless something is still open",
             m.last_action_at.as_ref().map(|t| format!(" on {t}")).unwrap_or_default())).unwrap_or_default();
-        let user = format!(
-            "Email to analyse{}{}{done}:\nFrom: {} <{}>\nTo: {}\nCc: {}\nDate: {}\nSubject: {}\n\n{}\n\nEarlier messages in the thread, oldest first:\n{}",
+        let head = format!(
+            "Email to analyse{}{}{done}:\nFrom: {} <{}>\nTo: {}\nCc: {}\nDate: {}\nSubject: {}\n\n",
             if rel.tags.is_empty() { String::new() } else { format!(" (tags: {})", rel.tags.join(", ")) },
             if from_me { " — written BY the user, so needs_reply is false" } else { "" },
-            m.from_name, m.from, m.to, m.cc, m.received.clone().unwrap_or_default(), m.subject,
-            crate::text::truncate_chars(&m.text, 4000), if earlier.is_empty() { "(none)".into() } else { earlier.join("\n\n") });
-        let c = backend.complete_with(&system, &[json!({"role": "user", "content": user})], &[], true).map_err(|e| e.0)?;
+            m.from_name, m.from, m.to, m.cc, m.received.clone().unwrap_or_default(), m.subject);
+        let label = "\n\nEarlier messages in the thread, oldest first:\n";
+        let text = crate::text::truncate_chars(&m.text, 4000);
+        // The prompt (system, user) for a prompt limit of `room` estimated tokens: everything without one; with
+        // one, the most detailed profile that fills at most 40% of it, and the email and its thread in the rest.
+        let prompt = |room: Option<usize>| -> (String, String) {
+            let system = match room {
+                None => system_at(0),
+                Some(r) => (0..last).map(&system_at).find(|s| budget::tokens(s) <= r * 40 / 100).unwrap_or_else(|| system_at(last)),
+            };
+            let (text, earlier) = match room {
+                None => (text.clone(), earlier.clone()),
+                Some(r) => fit_thread(text.clone(), earlier.clone(),
+                                      r.saturating_sub(budget::tokens(&system) + budget::tokens(&head) + budget::tokens(label) + 30)),
+            };
+            let user = format!("{head}{text}{label}{}", if earlier.is_empty() { "(none)".into() } else { earlier.join("\n\n") });
+            (system, user)
+        };
+        let room = backend.prompt_budget();
+        let (system, user) = prompt(room);
+        let mut c = backend.complete_with(&system, &[json!({"role": "user", "content": user})], &[], true);
+        if c.is_err() && backend.prompt_budget() != room {
+            // The server stated its prompt limit while refusing this prompt: build it again for that limit.
+            let (system, user) = prompt(backend.prompt_budget());
+            c = backend.complete_with(&system, &[json!({"role": "user", "content": user})], &[], true);
+        }
+        self.remember_limit(&backend);
+        let c = c.map_err(|e| e.0)?;
         let mut out = parse_insights(&THINK.replace_all(&c.content, ""));
         let style = ctx.profile().style;
         if style.enabled {
@@ -267,6 +343,13 @@ impl ChatAgent {
     pub fn run_turn(&self, history: &[Value], user_message: &str, conversation_id: Option<&str>,
                     viewing: Option<&str>) -> Result<TurnResult, LlmError> {
         let backend = Backend::new(&self.settings.get())?;
+        let result = self.turn(&backend, history, user_message, conversation_id, viewing);
+        self.remember_limit(&backend);
+        result
+    }
+
+    fn turn(&self, backend: &Backend, history: &[Value], user_message: &str, conversation_id: Option<&str>,
+            viewing: Option<&str>) -> Result<TurnResult, LlmError> {
         let specs = tool_specs();
         let open = self.open_email(viewing);
         let mut hist = history.to_vec();
@@ -286,13 +369,30 @@ impl ChatAgent {
         // Fixed for the whole turn: within a turn every request only appends to the previous one. Claude's
         // thinking blocks are bound to everything sent before them (a changed system prompt, e.g. a new
         // minute in the date, or a re-trimmed history would invalidate them); it also keeps prompt caches warm.
-        let system = self.system(open.as_ref());
+        // (A server with a prompt limit is the exception: `Backend` fits each request to it, so as tool results
+        // pile up, earlier messages of the turn may be shortened; and when the server states its limit during
+        // the turn, the system prompt is sized for it.)
+        let mut sized = backend.prompt_budget();
+        let mut system = self.system_within(open.as_ref(), sized, &specs);
         let prefix = compact(&hist, 40);
 
         for _ in 0..self.max_steps {
             let mut wire = prefix.clone();
             wire.extend_from_slice(&hist[start + 1..]);
-            let msg = backend.complete(&system, &wire, &specs)?;
+            let msg = match backend.complete(&system, &wire, &specs) {
+                // The server stated its prompt limit while refusing the prompt: size the system prompt for it.
+                Err(_) if backend.prompt_budget() != sized => {
+                    sized = backend.prompt_budget();
+                    system = self.system_within(open.as_ref(), sized, &specs);
+                    backend.complete(&system, &wire, &specs)?
+                }
+                other => other?,
+            };
+            if backend.prompt_budget() != sized {
+                // Learned during a request that then fitted: the next requests get a system prompt sized for it.
+                sized = backend.prompt_budget();
+                system = self.system_within(open.as_ref(), sized, &specs);
+            }
             let content = THINK.replace_all(&msg.content, "").trim().to_string();
             let calls: Vec<Value> = msg.tool_calls.iter().enumerate().map(|(n, c)| {
                 let args = match &c.arguments {
@@ -419,10 +519,13 @@ mod tests {
     }
 
     /// Minimal fake LLM server: answers GETs with a model list (404 when it is null) and POSTs from a script.
+    /// With a prompt limit it refuses longer POSTs the way an AI gateway does (without using the script).
     struct FakeLlm {
         url: String,
         script: Arc<Mutex<VecDeque<(u16, Value)>>>,
         seen: Arc<Mutex<Vec<Seen>>>,
+        /// (limit, percent): the request body's `budget::tokens` × percent / 100 is its size in this server's tokens.
+        limit: Arc<Mutex<Option<(usize, usize)>>>,
     }
 
     impl FakeLlm {
@@ -431,7 +534,8 @@ mod tests {
             let url = format!("http://127.0.0.1:{}", server.server_addr().to_ip().unwrap().port());
             let script: Arc<Mutex<VecDeque<(u16, Value)>>> = Arc::default();
             let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-            let (sc, se) = (script.clone(), seen.clone());
+            let limit: Arc<Mutex<Option<(usize, usize)>>> = Arc::default();
+            let (sc, se, li) = (script.clone(), seen.clone(), limit.clone());
             std::thread::spawn(move || {
                 for mut req in server.incoming_requests() {
                     let mut body = String::new();
@@ -451,17 +555,28 @@ mod tests {
                     } else {
                         se.lock().unwrap().push(Seen { path: req.url().into(), auth, headers: extra.clone(),
                                                        body: serde_json::from_str(&body).unwrap_or_default() });
-                        sc.lock().unwrap().pop_front().unwrap_or((500, json!({"error": "script empty"})))
+                        let over = li.lock().unwrap().map(|(max, pct)| (max, crate::budget::tokens(&body) * pct / 100))
+                            .filter(|(max, used)| used > max);
+                        match over {
+                            Some((max, used)) => (400, json!({"error": format!("Tokens used in the prompt is higher than what \
+                                configured. Tokens in prompt: [{used}]. Maximum tokens: [{max}]. To increase the limit, please \
+                                create ticket through https://support.example.com")})),
+                            None => sc.lock().unwrap().pop_front().unwrap_or((500, json!({"error": "script empty"}))),
+                        }
                     };
                     let header = tiny_http::Header::from_bytes("Content-Type", "application/json").unwrap();
                     let _ = req.respond(tiny_http::Response::from_string(resp.to_string()).with_status_code(code).with_header(header));
                 }
             });
-            FakeLlm { url, script, seen }
+            FakeLlm { url, script, seen, limit }
         }
 
         fn push(&self, code: u16, v: Value) {
             self.script.lock().unwrap().push_back((code, v));
+        }
+
+        fn set_limit(&self, max: usize, percent: usize) {
+            *self.limit.lock().unwrap() = Some((max, percent));
         }
 
         fn take_seen(&self) -> Vec<Seen> {
@@ -730,6 +845,89 @@ mod tests {
         gateway.push(404, json!({"detail": "Not Found"}));
         let h = health_for(&cfg(format!("{}/wrong/v1", gateway.url)));
         assert!(h["ok"] == false && h["error"].as_str().unwrap().contains("Nothing answers at"), "{h}");
+    }
+
+    #[test]
+    fn custom_llm_prompt_limit() {
+        // An AI gateway with a prompt limit, whose tokenizer counts 30% more than the app's estimate. No limit is
+        // set in the app: the first refusal tells it.
+        let server = FakeLlm::start(json!({"data": [{"id": "llama-4-70b"}]}));
+        server.set_limit(6000, 130);
+        let store = Arc::new(Store::in_memory());
+        let fake = Arc::new(FakeMail::seeded());
+        let settings = Arc::new(Settings::load(store.clone()));
+        let url = format!("{}/v1/chat/completions", server.url);
+        settings.update(&json!({"provider": "custom", "providers": {"custom": {"url": url, "use_proxy": false, "model": "llama-4-70b"}}})).unwrap();
+        let agent = ChatAgent::new(MailTools::new(fake.clone(), store.clone()), settings.clone());
+        let mut history = Vec::new();
+        for i in 0..5 {
+            history.push(json!({"role": "user", "content": format!("question {i}")}));
+            history.push(json!({"role": "assistant", "content": format!("answer {i}: {}", "word ".repeat(800))}));
+        }
+
+        server.push(200, openai_msg(json!({"role": "assistant", "content": "ok"})));
+        let r = agent.run_turn(&history, "question now", None, None).unwrap();
+        assert_eq!(r.reply, "ok");
+        let seen = server.take_seen();
+        assert_eq!(seen.len(), 2, "refused once, then sent shorter");
+        let (first, second) = (seen[0].body["messages"].as_array().unwrap(), seen[1].body["messages"].as_array().unwrap());
+        assert!(second.len() < first.len(), "older turns left out: {} → {}", first.len(), second.len());
+        assert_eq!((second[0]["role"].as_str(), second[1]["role"].as_str()), (Some("system"), Some("user")), "whole turns only");
+        assert_eq!(second.last().unwrap()["content"], "question now");
+        assert!(second[1..].iter().all(|m| m["role"] != "tool"));
+        assert_eq!(settings.get().providers["custom"].prompt_limit, 6000, "the stated limit is saved and shows in Settings");
+
+        // From now on the prompt fits from the start.
+        server.push(200, openai_msg(json!({"role": "assistant", "content": "ok again"})));
+        assert_eq!(agent.run_turn(&history, "question now", None, None).unwrap().reply, "ok again");
+        assert_eq!(server.take_seen().len(), 1, "no refusal");
+
+        // Even the instructions and tools alone are too long for the limit: a clear message, nothing sent.
+        settings.update(&json!({"providers": {"custom": {"prompt_limit": 1000}}})).unwrap();
+        let e = agent.run_turn(&[], "hi", None, None).unwrap_err();
+        assert!(e.0.contains("too long for Custom LLM") && e.0.contains("Prompt limit"), "{}", e.0);
+        assert!(server.take_seen().is_empty());
+
+        // A server that keeps refusing whatever it is sent: the app gives up after two more tries.
+        let stubborn = FakeLlm::start(json!({"data": [{"id": "m"}]}));
+        let refusal = json!({"error": "Tokens used in the prompt is higher than what configured. Tokens in prompt: [9000]. Maximum tokens: [8000]."});
+        for _ in 0..3 {
+            stubborn.push(400, refusal.clone());
+        }
+        let cfg = settings.preview(&json!({"providers": {"custom": {"url": stubborn.url, "model": "m", "prompt_limit": 0}}})).unwrap();
+        let mut long = history.clone();
+        long.push(json!({"role": "user", "content": "question now"}));
+        let e = Backend::new(&cfg).unwrap().complete("system", &long, &[]).unwrap_err();
+        assert!(e.0.contains("HTTP 400") && e.0.contains("shortened the prompt and tried again"), "{}", e.0);
+        let seen = stubborn.take_seen();
+        assert_eq!(seen.len(), 3);
+        assert!(seen[2].body["messages"].as_array().unwrap().len() < seen[1].body["messages"].as_array().unwrap().len(),
+                "each try shorter");
+    }
+
+    #[test]
+    fn insights_within_a_prompt_limit() {
+        let server = FakeLlm::start(json!({"data": [{"id": "llama-4-70b"}]}));
+        server.set_limit(3000, 100);
+        let store = Arc::new(Store::in_memory());
+        let fake = Arc::new(FakeMail::demo());
+        let settings = Arc::new(Settings::load(store.clone()));
+        settings.update(&json!({"provider": "custom", "providers": {"custom": {"url": server.url, "use_proxy": false,
+                                "model": "llama-4-70b", "prompt_limit": 3000}}})).unwrap();
+        let agent = ChatAgent::new(MailTools::new(fake.clone(), store.clone()), settings);
+        agent.tools.ctx.save(crate::fake_mail::sample_profile()).unwrap();
+        let p = agent.tools.ctx.profile();
+        crate::learn::learn(fake.as_ref(), &store, &p.style, &p.learning, &Default::default()).unwrap();
+        let khalid = fake.list_messages("inbox", Some(7), true, 5).unwrap().into_iter()
+            .find(|s| s.from_name == "Khalid Mansour").unwrap().entry_id;
+        server.push(200, openai_msg(json!({"role": "assistant", "content": "{\"summary\": \"s\", \"actions\": [], \"needs_reply\": false}"})));
+        assert_eq!(agent.insights(&khalid, false).unwrap().summary, "s");
+        let seen = server.take_seen();
+        assert_eq!(seen.len(), 1, "fitted before sending");
+        let msgs = seen[0].body["messages"].as_array().unwrap();
+        assert!(msgs[0]["content"].as_str().unwrap().contains("Return ONLY a JSON object"), "the task is never cut");
+        assert!(msgs[1]["content"].as_str().unwrap().starts_with("Email to analyse"));
+        assert!(msgs[1]["content"].as_str().unwrap().contains("نرغب في عقد اجتماع"), "the email's beginning is kept");
     }
 
     #[test]

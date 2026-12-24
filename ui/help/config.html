@@ -134,6 +134,12 @@
   tools, so the server must have tool calling turned on for the model (for vLLM: <code>--enable-auto-tool-choice</code> with the model's
   <code>--tool-call-parser</code>). If it doesn't, the chat stops with “the server doesn't accept tool calls”; the ✨ summary panel still
   works, because it needs no tools.</div>
+<div class="callout tip"><span class="t">A limit on the request size is fine.</span> Some platforms accept only so many tokens in one
+  request (8,000, for example). The app then fits every request to that limit. It leaves out the conversation's older messages first,
+  then shortens long emails and tool results, and sends less of your profile (department background, past replies). You don't need to
+  know the number: the first time the server refuses a long request, the app reads the limit from the server's answer, sends a shorter
+  request straight away and saves the limit in <span class="ui">Prompt limit</span>. With a higher limit the assistant reads more of each
+  thread, so ask the server's team for one if answers miss details.</div>
 
 <h2 id="connection">5. Model list, proxy and options</h2>
 <table>
@@ -144,6 +150,9 @@
   <tr><td><b>Proxy</b></td><td class="wrap">On company networks the internet is often reached through a proxy. Tick <span class="ui">Use proxy</span>
     to use the Windows proxy settings, or type an address such as <code>http://proxy:8080</code> (needed when Windows uses an automatic
     configuration script). Cloud providers and Custom LLM use the proxy by default; Ollama on your own network does not.</td></tr>
+  <tr><td><b>Prompt limit</b><br><span class="muted">Custom LLM only</span></td><td class="wrap">The most tokens the server accepts in
+    one request; the app shortens what it sends to fit. Leave it empty and the app fills it in from the server's first refusal of a long
+    request. Clear it when you move to a server or model with a different limit.</td></tr>
   <tr><td><b>Context window</b><br><span class="muted">Ollama only</span></td><td class="wrap">How much text the model can consider at once
     (default 16384). Larger values let it read longer threads but need more memory and time.</td></tr>
   <tr><td><b>Reasoning</b><br><span class="muted">Ollama only</span></td><td class="wrap">For models that “think” before answering:
@@ -294,7 +303,7 @@
   <tr><td><code>INBOX_CHAT_PROVIDER</code></td><td class="wrap"><code>ollama</code>, <code>openai</code>, <code>anthropic</code>, <code>gemini</code>, <code>kimi</code> or <code>custom</code>.</td></tr>
   <tr><td><code>OLLAMA_URL</code>, <code>OLLAMA_MODEL</code></td><td class="wrap">Ollama server address and model.</td></tr>
   <tr><td><code>OLLAMA_NUM_CTX</code>, <code>OLLAMA_THINK</code>, <code>OLLAMA_USE_PROXY</code></td><td class="wrap">Context window, reasoning (true/false), use the proxy (true/false).</td></tr>
-  <tr><td><code>CUSTOM_LLM_URL</code>, <code>CUSTOM_LLM_MODEL</code></td><td class="wrap">Custom LLM server address and model, so administrators can preset them.</td></tr>
+  <tr><td><code>CUSTOM_LLM_URL</code>, <code>CUSTOM_LLM_MODEL</code>,<br><code>CUSTOM_LLM_PROMPT_LIMIT</code></td><td class="wrap">Custom LLM server address, model and prompt limit (tokens), so administrators can preset them.</td></tr>
   <tr><td><code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>,<br><code>GEMINI_API_KEY</code>, <code>MOONSHOT_API_KEY</code>,<br><code>CUSTOM_LLM_API_KEY</code></td><td class="wrap">API keys, if you prefer not to save them in the app.</td></tr>
   <tr><td><code>INBOX_CHAT_USER</code></td><td class="wrap">Your name, as in Settings.</td></tr>
   <tr><td><code>INBOX_CHAT_CA_BUNDLE</code></td><td class="wrap">A PEM file with your company's root certificate, for networks that inspect secure connections.</td></tr>
